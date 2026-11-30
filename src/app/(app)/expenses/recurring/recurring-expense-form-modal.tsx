@@ -152,6 +152,8 @@ export function RecurringExpenseFormModal({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    // A pop-up opened from this form sends its events up through it too; only this form's own Save counts.
+    if (e.target !== e.currentTarget) return;
     setSaving(true);
     try {
       const input = buildInput();

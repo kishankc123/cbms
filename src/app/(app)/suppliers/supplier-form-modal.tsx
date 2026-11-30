@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useProblem, type FieldRules } from "@/components/problem-dialog";
 import { optionalPanError } from "@/lib/pan";
 import { PAYEE_TYPES } from "@/lib/compliance/platform-tax-rate-types";
@@ -52,6 +53,8 @@ export function SupplierFormModal({
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // This pop-up can be opened from inside another form (the "+ Add new" in a dropdown): saving here must not submit that form too.
+    e.stopPropagation();
     const data = new FormData(e.currentTarget);
     const panProblem = optionalPanError(data.get("panNumber"), "PAN / VAT number");
     if (panProblem) return report(panProblem, '[name="panNumber"]');
@@ -81,8 +84,10 @@ export function SupplierFormModal({
     <>
       {trigger?.(() => setOpen(true))}
 
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
+      {/* Drawn on the page itself, never where it was opened from: a form can't sit inside another form (the browser then sends the page and reloads it). */}
+      {open &&
+        createPortal(
+        <div className="fixed inset-0 z-[60] flex items-center justify-center">
           <div className="absolute inset-0 bg-[var(--bg-overlay)]" onClick={() => setOpen(false)} />
 
           <div className="relative w-full max-w-sm rounded-[var(--radius-modal)] border border-line bg-surface p-5 shadow-[var(--shadow-modal)] space-y-4">
@@ -202,8 +207,9 @@ export function SupplierFormModal({
               </div>
             </form>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
     </>
   );
 }
