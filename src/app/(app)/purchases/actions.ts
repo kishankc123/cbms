@@ -16,7 +16,8 @@ import { inputVatClaimable } from "@/lib/purchases/vat";
 import { filedVatPeriod } from "@/lib/compliance/vat-lock";
 import { purchaseBillDetail, type DocumentDetailView } from "@/lib/ledger/document-detail";
 import { decideDetails } from "@/lib/purchases/pending-details";
-import { buildInvoiceJournalLines, computeInvoiceTotals, createStockableInvoiceCore, inventoryValues, type PurchaseInvoiceInput, type PurchaseInvoicePayment } from "@/lib/purchases/stockable-invoice";
+import { buildInvoiceJournalLines, computeInvoiceTotals, createStockableInvoiceCore, inventoryValues, purchaseDebits, typedPurchaseLines, type PurchaseInvoiceInput, type PurchaseInvoicePayment } from "@/lib/purchases/stockable-invoice";
+import { isItemPurchase } from "@/lib/inventory/record-method";
 import { todayIso } from "@/lib/calendar";
 import { resettleParty } from "@/lib/ledger/party-settlement";
 import { assertBillNumberFree, deleteEmbeddedPaymentsForBill, insertEmbeddedSupplierPayment } from "@/lib/purchases/bill-records";
@@ -259,7 +260,7 @@ export async function voidBill(formData: FormData) {
 
   await assertNoLaterPayments(session.tenantId, "purchase_bill", billId, "bill");
   // Voiding takes the goods back out — at no point since their date may that leave less than nothing.
-  await assertStockTimeline(session.tenantId, { excludeSource: { sourceType: "purchase", sourceId: billId } });
+  await assertStockTimeline(session.tenantId, { excludeSource: { sourceType: "purchase", sourceId: billId }, keepStock: true });
 
   await reverseActiveEntry(session.tenantId, billId, session.userId, `Void of bill ${bill.billNumber}`);
   await deleteEmbeddedPaymentsForBill(session.tenantId, billId);
@@ -372,7 +373,6 @@ export type UpdatePurchaseInvoiceInput = PurchaseInvoiceInput & { billId: string
 export async function updatePurchaseInvoice(input: UpdatePurchaseInvoiceInput) {
   const session = await requireTenantSession();
   if (!can(session, "purchases", "edit")) throw new Error("Not permitted");
-  await assertTrackingOn(session.tenantId, "Purchases with items");
 
   const [existing] = await db
     .select()
@@ -386,9 +386,11 @@ export async function updatePurchaseInvoice(input: UpdatePurchaseInvoiceInput) {
   if (input.dueDate && input.dueDate < input.invoiceDate) throw new Error("The due date can't be before the invoice date");
 
   const entered = await computeInvoiceTotals(session.tenantId, input.lines, input.billType, input.invoiceDate);
-  const { validLines } = entered;
-  let { computed, subtotal, taxAmount, total } = entered;
-  if (validLines.length === 0) throw new Error("Add at least one item line");
+  let { validLines, computed, subtotal, taxAmount, total } = entered;
+  if (validLines.length === 0) throw new Error("Add at least one line with a rate and quantity");
+  // The bill keeps the method it was saved with, whatever Track COGS says now.
+  const typed = !isItemPurchase(existing);
+  if (typed) validLines = await typedPurchaseLines(session.tenantId, validLines);
 
   // Adding the items to a purchase recorded by amount. Once its VAT return is filed the bill's value and VAT are final, so the items only split them.
   let vatLockBypass = false;
@@ -414,7 +416,7 @@ export async function updatePurchaseInvoice(input: UpdatePurchaseInvoiceInput) {
       total = recorded.total;
     }
   }
-  await assertItemsUsable(session.tenantId, validLines, { requireItem: true, stillAllowed: (existing.lineItems ?? []).map((l) => l.itemId) });
+  if (!typed) await assertItemsUsable(session.tenantId, validLines, { requireItem: true, stillAllowed: (existing.lineItems ?? []).map((l) => l.itemId) });
 
   const paid = round2(input.payments.filter((p) => p.accountId && p.amount > 0).reduce((s, p) => s + p.amount, 0));
   if (paid > total + 0.004) throw new Error("Recorded payment exceeds the invoice total");
@@ -436,16 +438,17 @@ export async function updatePurchaseInvoice(input: UpdatePurchaseInvoiceInput) {
   await assertPeriodOpen(session.tenantId, input.invoiceDate);
   await assertPeriodOpen(session.tenantId, todayIso());
   // Shrinking the purchase takes stock out: only what is still on hand can go.
-  await assertInventoryDate(session.tenantId, input.invoiceDate, validLines);
-  await assertStockTimeline(session.tenantId, { excludeSource: { sourceType: "purchase", sourceId: input.billId }, add: validLines.map((l) => ({ itemId: l.itemId, date: input.invoiceDate, quantity: l.quantity })) });
+  await assertInventoryDate(session.tenantId, input.invoiceDate, validLines, { keepStock: true });
+  await assertStockTimeline(session.tenantId, { excludeSource: { sourceType: "purchase", sourceId: input.billId }, add: validLines.map((l) => ({ itemId: l.itemId, date: input.invoiceDate, quantity: l.quantity })), keepStock: true });
 
   const claimable = await inputVatClaimable(session.tenantId);
   const stockValues = inventoryValues(computed, subtotal, taxAmount, claimable);
+  const debits = await purchaseDebits(session.tenantId, typed, validLines, computed, subtotal, taxAmount, claimable);
   const journalLines = await buildInvoiceJournalLines(
     session.tenantId,
     vendorId,
     invoiceNumber,
-    subtotal,
+    debits,
     taxAmount,
     remaining,
     input.payments,
@@ -458,7 +461,8 @@ export async function updatePurchaseInvoice(input: UpdatePurchaseInvoiceInput) {
   await moveStock(
     session.tenantId,
     { type: "purchase", date: input.invoiceDate, sourceType: "purchase", sourceId: input.billId, userId: session.userId },
-    validLines.map((l, i) => ({ itemId: l.itemId, quantity: l.quantity, value: stockValues[i] }))
+    validLines.map((l, i) => ({ itemId: l.itemId, quantity: l.quantity, value: stockValues[i] })),
+    { keepStock: true }
   );
 
   await db
@@ -509,7 +513,7 @@ export async function updatePurchaseInvoice(input: UpdatePurchaseInvoiceInput) {
   await recalculateAfter(session.tenantId, [...validLines, ...(existing.lineItems ?? [])].map((l) => l.itemId), session.userId, `Edit of invoice ${invoiceNumber}`);
 }
 
-// ---- Purchases recorded by bill amount only (an organization that does not track inventory) ----
+// ---- Purchases recorded by bill amount only, several at a time ----
 
 /** One row of the amount-only grid: a whole purchase bill, with no items. The amount is before VAT; VAT is added for a VAT bill. */
 export type AmountPurchaseRow = {
@@ -554,7 +558,7 @@ export type AmountPurchasesResult = { saved: number } & ({ ok: true } | { ok: fa
 // purchases whose items are still to be added, waiting in "Purchases awaiting item details" until they are.
 async function recordAmountBatch(session: Awaited<ReturnType<typeof requireTenantSession>>, rows: AmountPurchaseRow[], pending: boolean): Promise<AmountPurchasesResult> {
   if (pending) await assertTrackingOn(session.tenantId, "Purchases to be itemised later");
-  else if (await getTrackInventory(session.tenantId)) throw new Error("This organization keeps stock, so purchases are entered with the items bought (Stockable purchase).");
+  else if (await getTrackInventory(session.tenantId)) throw new Error("Track COGS is on, so a purchase is entered with the items bought, now or later.");
   if (rows.length === 0) throw new Error("Add at least one purchase");
 
   const waitingId = pending ? (await getOrCreatePendingPurchasesAccount(session.tenantId)).id : null;
@@ -574,7 +578,7 @@ async function recordAmountBatch(session: Awaited<ReturnType<typeof requireTenan
   let failure: string | null = null;
   for (let i = 0; i < rows.length; i++) {
     try {
-      await createCashPurchaseCore({ tenantId: session.tenantId, userId: session.userId }, bills[i], { takenNumbers: taken, pending });
+      await createCashPurchaseCore({ tenantId: session.tenantId, userId: session.userId }, bills[i], { takenNumbers: taken, pending, stockable: true });
       saved++;
     } catch (e) {
       failure = `Row ${i + 1} could not be saved: ${e instanceof Error ? e.message : "an error occurred"}${saved > 0 ? ` Rows 1 to ${saved} were saved.` : ""}`;
@@ -586,7 +590,7 @@ async function recordAmountBatch(session: Awaited<ReturnType<typeof requireTenan
   return failure ? { ok: false, saved, error: failure } : { ok: true, saved };
 }
 
-/** Purchase bills by amount for an organization that does not keep stock: booked to Purchases, no items. */
+/** Stockable purchases by amount with Track COGS off: booked to Purchases, with no items and nothing to add later. */
 export async function recordAmountPurchases(input: { rows: AmountPurchaseRow[] }): Promise<AmountPurchasesResult> {
   const session = await requireTenantSession();
   if (!can(session, "purchases", "create")) throw new Error("Not permitted");

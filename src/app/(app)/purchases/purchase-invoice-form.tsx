@@ -7,6 +7,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { okToChange } from "../suppliers/reconcile/confirm-change";
 import { useWithAdded } from "@/components/quick-add/use-with-added";
 import { SupplierSelect, ItemSelect } from "@/components/quick-add/pickers";
+import { LineDescription } from "@/components/line-description";
 import { invoiceRequirements } from "@/lib/purchases/invoice-requirements";
 import { BillAvailableToggle } from "@/components/bill-available-toggle";
 import { useProblem } from "@/components/problem-dialog";
@@ -27,6 +28,8 @@ type PaymentLine = { accountId: string; amount: number; modeId?: string | null }
 
 type LineRow = {
   itemId: string;
+  /** Typed lines only: the Purchases account (or sub-account) the line is booked to. Blank is Purchases itself. */
+  categoryId?: string;
   description: string;
   rate: string;
   quantity: string;
@@ -76,7 +79,7 @@ export type InitialInvoice = {
   billAvailable?: boolean | null;
   vendorId: string;
   billType: CashBillType;
-  lines: { itemId: string | null; description: string; rate: number; quantity: number; discount: number; taxTreatment?: LineTreatment }[];
+  lines: { itemId: string | null; categoryId?: string | null; description: string; rate: number; quantity: number; discount: number; taxTreatment?: LineTreatment }[];
   payments: PaymentLine[];
   /** A purchase recorded by amount, waiting for its items: the amount it was recorded with. The items should add up to it. */
   pendingTotal?: number | null;
@@ -97,6 +100,8 @@ const calculatedCellCls = "rounded bg-gray-50 px-1.5 py-1 text-sm text-center te
 export function PurchaseInvoiceForm({
   vendors: vendorsProp,
   items: itemsProp,
+  typed = false,
+  suggestions = [],
   cashBankAccounts,
   vatRate,
   initial,
@@ -106,6 +111,10 @@ export function PurchaseInvoiceForm({
 }: {
   vendors: Vendor[];
   items: Item[];
+  /** Lines are typed as text and not linked to stock items (Track COGS off, or a bill saved that way). */
+  typed?: boolean;
+  /** Product names offered while typing a line. */
+  suggestions?: Item[];
   cashBankAccounts: CashBankGroup[];
   vatRate: number;
   initial?: InitialInvoice;
@@ -131,6 +140,7 @@ export function PurchaseInvoiceForm({
     initial && initial.lines.length > 0
       ? initial.lines.map((l) => ({
           itemId: l.itemId ?? "",
+          categoryId: l.categoryId ?? undefined,
           description: l.description,
           rate: String(l.rate),
           quantity: String(l.quantity),
@@ -193,6 +203,15 @@ export function PurchaseInvoiceForm({
     );
   }
 
+  // A typed line that names a product takes its price and VAT choice, where those are still untouched.
+  function typeDescription(i: number, text: string, match: Item | undefined) {
+    setLines((prev) =>
+      prev.map((l, idx) =>
+        idx !== i ? l : { ...l, description: text, ...(match && !l.rate ? { rate: match.purchasePrice, taxTreatment: isTreatment(match.purchaseVatTreatment) ? match.purchaseVatTreatment : l.taxTreatment } : {}) }
+      )
+    );
+  }
+
   function handleAddLine() {
     setLines((prev) => [...prev, emptyLine()]);
   }
@@ -217,7 +236,7 @@ export function PurchaseInvoiceForm({
   const paymentStatus = paidTotal <= 0 ? "Unpaid" : remaining <= 0.005 ? "Paid" : "Partially paid";
 
   // A document dated before the Inventory Opening Date can't move stock: say so at once, and ask what to do when saving.
-  const { guard: guardOpeningDate, notice: openingDateNotice } = useOpeningDateGuard(invoiceDate, lines.some((l) => Boolean(l.itemId)));
+  const { guard: guardOpeningDate, notice: openingDateNotice } = useOpeningDateGuard(invoiceDate, !typed && lines.some((l) => Boolean(l.itemId)));
 
   async function performSave() {
     if (!guardOpeningDate()) return;
@@ -240,7 +259,7 @@ export function PurchaseInvoiceForm({
       first.push({ message: errors.dueDate, target: "#inv-due" });
     }
     if (!lines.some(isLineComplete)) {
-      errors.items = "Add at least one item line with a valid rate and quantity.";
+      errors.items = "Add at least one line with a valid rate and quantity.";
       first.push({ message: errors.items, target: '[data-field="items"]' });
     }
     setFieldErrors(errors);
@@ -257,7 +276,8 @@ export function PurchaseInvoiceForm({
         vendorId,
         billType,
         lines: lines.filter(isLineComplete).map((l) => ({
-          itemId: l.itemId || null,
+          itemId: typed ? null : l.itemId || null,
+          ...(typed && l.categoryId ? { categoryId: l.categoryId } : {}),
           description: l.description.trim(),
           rate: parseFloat(l.rate) || 0,
           quantity: parseFloat(l.quantity) || 0,
@@ -298,7 +318,7 @@ export function PurchaseInvoiceForm({
         [/due date/i, "#inv-due"],
         [/supplier/i, '[data-field="supplier"]'],
         [/Cash or Bank|payment/i, '[data-field="pay"]'],
-        [/item line|in stock|add up to/i, '[data-field="items"]'],
+        [/item line|at least one line|in stock|add up to/i, '[data-field="items"]'],
       ];
       report(message, rules.find(([re]) => re.test(message))?.[1] ?? null);
     } finally {
@@ -423,14 +443,14 @@ export function PurchaseInvoiceForm({
       <section className="rounded-lg border border-gray-200 bg-white p-4">
         <fieldset disabled={lockedRecon} className="min-w-0 border-0 p-0">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-gray-900">Invoice Items</h2>
+          <h2 className="text-sm font-semibold text-gray-900">{typed ? "Invoice lines" : "Invoice Items"}</h2>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="text-center text-xs text-ink-2 [&_th]:whitespace-nowrap [&_th]:border-b [&_th]:border-line [&_th]:bg-app">
               <tr>
-                <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Item</th>
+                <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">{typed ? "Description" : "Item"}</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Rate</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Qty</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Gross</th>
@@ -448,6 +468,9 @@ export function PurchaseInvoiceForm({
                 return (
                   <tr key={i} className="border-b border-line transition-colors hover:bg-hover">
                     <td className="px-1 py-1 text-center">
+                      {typed ? (
+                        <LineDescription value={line.description} suggestions={suggestions} lineNumber={i + 1} onChange={(text, match) => typeDescription(i, text, match)} />
+                      ) : (
                       <ItemSelect
                         value={line.itemId}
                         options={items}
@@ -460,6 +483,7 @@ export function PurchaseInvoiceForm({
                         }}
                         className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-[13.35rem]"
                       />
+                      )}
                     </td>
                     <td className="px-1 py-1 text-center">
                       <AmountInput bare
@@ -536,7 +560,7 @@ export function PurchaseInvoiceForm({
         </div>
 
         <button type="button" onClick={handleAddLine} className="mt-2 text-sm text-gray-600 hover:text-gray-900">
-          + Add Item
+          {typed ? "+ Add line" : "+ Add Item"}
         </button>
         </fieldset>
       </section>

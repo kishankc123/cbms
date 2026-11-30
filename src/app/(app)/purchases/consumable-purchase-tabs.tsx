@@ -33,6 +33,7 @@ export function ConsumablePurchaseTabs({
   bills,
   paymentModes,
   categoryAccounts,
+  editCategoryAccounts,
   cashBankAccounts,
   vendorBalances,
   vatRate,
@@ -41,6 +42,8 @@ export function ConsumablePurchaseTabs({
   bills: Bill[];
   paymentModes: Record<string, string[]>;
   categoryAccounts: Account[];
+  /** For editing: also the Purchases accounts, which bills recorded by amount earlier are booked to. */
+  editCategoryAccounts: Account[];
   cashBankAccounts: CashBankGroup[];
   vendorBalances: Record<string, number>;
   vatRate: number;
@@ -106,7 +109,7 @@ export function ConsumablePurchaseTabs({
         <EditCashBillModal
           billId={editingBillId}
           vendors={vendors}
-          categoryAccounts={categoryAccounts}
+          categoryAccounts={editCategoryAccounts}
           cashBankAccounts={cashBankAccounts}
           vendorBalances={vendorBalances}
           vatRate={vatRate}

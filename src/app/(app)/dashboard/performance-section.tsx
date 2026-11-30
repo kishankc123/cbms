@@ -56,7 +56,7 @@ function Card({ title, value, href, tone, children }: { title: string; value: nu
 const margin = (part: number, revenue: number) => (Math.abs(revenue) < 0.005 ? null : `${((part / revenue) * 100).toFixed(1)}%`);
 
 /**
- * Revenue, cost of goods sold (when the organization keeps stock), expenses and profit for the chosen period: each with the period before, the
+ * Revenue, cost of goods sold (or total purchases with Track COGS off), expenses and profit for the chosen period: each with the period before, the
  * same period a year ago and a plain expectation for the next three months, then the last twelve months at a glance.
  */
 export function PerformanceSection({ perf, qs }: { perf: Performance; qs: string }) {
@@ -78,11 +78,12 @@ export function PerformanceSection({ perf, qs }: { perf: Performance; qs: string
           {cmp("revenue", "income")}
           <ExpectationLine projection={perf.projection.revenue} months={next} />
         </Card>
-        {perf.showCogs && (
-          <Card title="Cost of goods sold" value={c.cogs} href={href}>
+        {(perf.showCogs || perf.showPurchases) && (
+          <Card title={perf.showPurchases ? "Purchases" : "Cost of goods sold"} value={c.cogs} href={href}>
             {cmp("cogs", "cost")}
             <ExpectationLine projection={perf.projection.cogs} months={next} />
-            {perf.stockLossesInCogs && <p className="text-xs text-ink-2">Includes stock written off, as set in Settings.</p>}
+            {perf.showCogs && perf.stockLossesInCogs && <p className="text-xs text-ink-2">Includes stock written off, as set in Settings.</p>}
+            {perf.showPurchases && <p className="text-xs text-ink-2">Consumable and stockable purchase bills, less returns, without VAT you claim back.</p>}
           </Card>
         )}
         <Card title="Expenses" value={c.expenses} href={href}>
@@ -99,6 +100,7 @@ export function PerformanceSection({ perf, qs }: { perf: Performance; qs: string
               </span>
             </div>
           )}
+          {perf.showPurchases && <p className="text-xs text-ink-2">All purchases count as cost here, including goods not sold yet.</p>}
           <div className="flex items-baseline justify-between gap-3 text-xs">
             <span className="text-ink-2">Net profit margin</span>
             <span className="tnum font-medium text-ink">{margin(c.net, c.revenue) ?? "—"}</span>
@@ -124,7 +126,7 @@ export function PerformanceSection({ perf, qs }: { perf: Performance; qs: string
           </span>
         </div>
         <LazyPerformanceChart data={chart} />
-        <p className="mt-1 text-xs text-ink-2">The last twelve months, whatever period is chosen above. Costs are cost of goods sold plus expenses.</p>
+        <p className="mt-1 text-xs text-ink-2">The last twelve months, whatever period is chosen above. Costs are {perf.showPurchases ? "purchases" : "cost of goods sold"} plus expenses.</p>
       </section>
     </div>
   );

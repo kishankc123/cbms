@@ -36,6 +36,7 @@ type Bill = {
   status: string;
   /** Recorded by amount: the items are still to be added. */
   detailsPending?: boolean;
+  lineItems?: { itemId?: string | null }[] | null;
 };
 
 const STATUS_OPTIONS = [
@@ -81,12 +82,15 @@ export function BillsTable({
   bills,
   paymentModes,
   onEdit,
+  markStock = false,
 }: {
   vendors: Vendor[];
   bills: Bill[];
   /** The payment modes each bill was paid with, by bill id. */
   paymentModes: Record<string, string[]>;
   onEdit?: (billId: string) => void;
+  /** With Track COGS off, marks the bills that were entered with stock items: they are still edited that way. */
+  markStock?: boolean;
 }) {
   const [search, setSearch] = useState("");
   const [dateFrom, setDateFrom] = useState("");
@@ -285,6 +289,11 @@ export function BillsTable({
                 </Td>
                 <Td className="font-mono text-xs">
                   {b.billNumber}
+                  {markStock && b.status !== "void" && (b.lineItems ?? []).some((l) => Boolean(l.itemId)) && (
+                    <span className="ml-2 align-middle">
+                      <StatusPill tone="neutral">Stock</StatusPill>
+                    </span>
+                  )}
                   {b.detailsPending && b.status !== "void" && (
                     <span className="ml-2 align-middle">
                       <StatusPill tone="pending">Details pending</StatusPill>

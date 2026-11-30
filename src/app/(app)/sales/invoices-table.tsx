@@ -79,6 +79,7 @@ export function InvoicesTable({
   customerById,
   customers,
   items,
+  trackCogs,
   cashBankAccounts,
   customerBalances,
   vatRate,
@@ -88,6 +89,7 @@ export function InvoicesTable({
   customerById: Record<string, Customer>;
   customers: Customer[];
   items: Item[];
+  trackCogs: boolean;
   cashBankAccounts: CashBankGroup[];
   customerBalances: Record<string, number>;
   vatRate: number;
@@ -315,7 +317,7 @@ export function InvoicesTable({
           <EmptyState icon={Receipt} title="No invoices match" description="Try a different search, or clear the filters." action={<Button onClick={clearFilters}>Clear filters</Button>} />
         ))}
 
-      {editingId && <EditSingleInvoiceModal invoiceId={editingId} customers={customers} items={items} cashBankAccounts={cashBankAccounts} customerBalances={customerBalances} vatRate={vatRate} onClose={() => setEditingId(null)} />}
+      {editingId && <EditSingleInvoiceModal invoiceId={editingId} customers={customers} items={items} trackCogs={trackCogs} cashBankAccounts={cashBankAccounts} customerBalances={customerBalances} vatRate={vatRate} onClose={() => setEditingId(null)} />}
       {detail && (() => {
         const row = invoiceList.find((i) => i.id === detail.id);
         const voided = detail.status === "void";

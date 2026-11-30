@@ -2,6 +2,7 @@ import { can, requireTenantSession } from "@/lib/session";
 import { REPORT_CATALOG } from "./report-catalog";
 import { ReportsLanding } from "./reports-landing";
 import { PageHeader } from "@/components/ui/page-header";
+import { getTrackInventory, hasStockRecords } from "@/lib/inventory/stock";
 
 // The module whose View each report needs, matching the check inside the report page itself. The landing page only
 // lists what the person can open (each report still checks for itself: this is a convenience, not the protection).
@@ -41,7 +42,10 @@ const SALARY_REPORTS = ["payroll-summary", "salary-payable"];
 
 export default async function ReportsPage() {
   const session = await requireTenantSession();
-  const categories = REPORT_CATALOG.map((c) => ({
+  // With Track COGS off and nothing ever held in stock, the stock reports would only be empty.
+  const noStockReports = !(await getTrackInventory(session.tenantId)) && !(await hasStockRecords(session.tenantId));
+  const catalog = noStockReports ? REPORT_CATALOG.filter((c) => c.name !== "Inventory").map((c) => ({ ...c, reports: c.reports.filter((r) => r.href !== "/reports/purchase-by-item") })) : REPORT_CATALOG;
+  const categories = catalog.map((c) => ({
     ...c,
     reports: c.reports.filter((r) => {
       const slug = r.href.split("/")[2] ?? "";

@@ -10,6 +10,7 @@ import { assertColumns, templateMapping, templateRows } from "@/lib/import-colum
 import { buildPaymentResolver } from "@/lib/payment-modes";
 import { bestNameMatch, normalizeName, parseAmountCell } from "@/lib/sales/import/values";
 import { createStockableInvoiceCore } from "@/lib/purchases/stockable-invoice";
+import { getTrackInventory } from "@/lib/inventory/stock";
 import { isTreatment, lineVatRate, parseTreatmentCell, type LineTreatment } from "@/lib/purchases/vat-lines";
 import { BILL_TYPE_LABEL, parsePurchaseBillType, type PurchaseBillTypeValue } from "./values";
 import { ITEM_FIELDS } from "./item-fields";
@@ -58,6 +59,8 @@ async function build(tenantId: string, base64: string, fileName: string, setting
   assertColumns(ITEM_FIELDS, mapping);
   const idx = Object.fromEntries(ITEM_FIELDS.map((f) => [f.key, mapping[f.key] ? parsed.headers.findIndex((h) => h === mapping[f.key]) : -1])) as Record<(typeof ITEM_FIELDS)[number]["key"], number>;
   const cell = (r: string[], k: keyof typeof idx) => (idx[k] >= 0 ? (r[idx[k]] ?? "").trim() : "");
+  // With Track COGS off the Item column is a description of what was bought: nothing has to match a stock item.
+  const typed = !(await getTrackInventory(tenantId));
 
   const [supplierList, aliasRows, itemList, resolver, existing] = await Promise.all([
     db.select({ id: vendors.id, name: vendors.name }).from(vendors).where(eq(vendors.tenantId, tenantId)),
@@ -136,9 +139,9 @@ async function build(tenantId: string, base64: string, fileName: string, setting
     const itemIds: (string | null)[] = [];
     for (const { r, rowNumber } of g.rows) {
       const itemText = cell(r, "item");
-      const found = itemByName.get(normalizeName(itemText));
-      if (!itemText) issues.push(`Row ${rowNumber}: no item.`);
-      else if (!found) {
+      const found = typed ? undefined : itemByName.get(normalizeName(itemText));
+      if (!itemText) issues.push(`Row ${rowNumber}: ${typed ? "no description in the Item column" : "no item"}.`);
+      else if (!typed && !found) {
         const near = bestNameMatch(itemText, itemList, 0.7)?.match.name;
         issues.push(`Row ${rowNumber}: "${itemText}" is not a stock item${near ? `. Did you mean "${near}"?` : "."}`);
       }
@@ -252,6 +255,8 @@ export async function importItemBills(ctx: { tenantId: string; userId: string },
 
 /** The sheet to fill in: the columns, two sample bills (the second a mixed VAT bill), and the names that can be used. */
 export async function buildItemTemplate(tenantId: string): Promise<string> {
+  const typed = !(await getTrackInventory(tenantId));
+  const fields = typed ? ITEM_FIELDS.map((f) => (f.key === "item" ? { ...f, help: "What was bought, in your own words. A product name from Inventory is fine but not needed." } : f)) : ITEM_FIELDS;
   const [supplierList, itemList, resolver] = await Promise.all([
     db.select({ name: vendors.name }).from(vendors).where(eq(vendors.tenantId, tenantId)).orderBy(vendors.name),
     db.select({ name: items.name }).from(items).where(and(eq(items.tenantId, tenantId), eq(items.isActive, true), eq(items.inventoryTracking, true))).orderBy(items.name),
@@ -270,9 +275,9 @@ export async function buildItemTemplate(tenantId: string): Promise<string> {
   sheet["!cols"] = ITEM_FIELDS.map((f) => ({ wch: f.key === "supplier" || f.key === "item" ? 28 : f.key === "account" ? 22 : 14 }));
   XLSX.utils.book_append_sheet(wb, sheet, "Purchases");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Suppliers (copy names from here)"], ...supplierList.map((s) => [s.name])]), "Suppliers");
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Stock items (names must match)"], ...itemList.map((i) => [i.name])]), "Items");
+  if (!typed) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Stock items (names must match)"], ...itemList.map((i) => [i.name])]), "Items");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Cash and bank accounts"], ...resolver.accounts.map((a) => [a.name])]), "Accounts");
-  const guide = XLSX.utils.aoa_to_sheet([["Column", "Required", "What to put"], ...ITEM_FIELDS.map((f) => [f.label, f.required ? "Yes" : "No", f.help])]);
+  const guide = XLSX.utils.aoa_to_sheet([["Column", "Required", "What to put"], ...fields.map((f) => [f.label, f.required ? "Yes" : "No", f.help])]);
   guide["!cols"] = [{ wch: 18 }, { wch: 10 }, { wch: 90 }];
   XLSX.utils.book_append_sheet(wb, guide, "Columns");
   XLSX.utils.book_append_sheet(

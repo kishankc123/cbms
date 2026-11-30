@@ -15,7 +15,8 @@ import { requireTenantSession, can } from "@/lib/session";
 import { postJournalEntry, reverseJournalEntry, type PostLineInput } from "@/lib/ledger/post";
 import { findControlAccount } from "@/lib/ledger/control-accounts";
 import { getOrCreateCustomerReceivableAccountId } from "@/lib/ledger/subledger-accounts";
-import { assertInventoryDate, assertItemsUsable, assertStockAvailable, moveStock, unwindStock } from "@/lib/inventory/stock";
+import { assertInventoryDate, assertItemsUsable, assertStockAvailable, hasStockHistory, hasTrackedItem, moveStock, unwindStock } from "@/lib/inventory/stock";
+import { saleStockMethod } from "@/lib/inventory/record-method";
 import { recalculateAfter } from "@/lib/inventory/recalc";
 import { assertPeriodOpen } from "@/lib/compliance/period-lock";
 import { resettleParty } from "@/lib/ledger/party-settlement";
@@ -396,8 +397,16 @@ export async function updateSingleInvoice(input: UpdateSingleInvoiceInput) {
   const total = round2(subtotal + taxAmount);
   // What is taken out of stock must be there (counting what this invoice already holds), unless negative stock is allowed.
   await assertItemsUsable(session.tenantId, validLines, { stillAllowed: ((existing.lineItems ?? []) as LineItem[]).map((l) => l.itemId) });
-  await assertInventoryDate(session.tenantId, input.invoiceDate, validLines);
-  await assertStockAvailable(session.tenantId, validLines, { date: input.invoiceDate, excludeSource: { sourceType: "sale", sourceId: input.invoiceId } });
+  // The invoice keeps the method it was saved with: one that moved stock still does (and still costs the goods) with Track COGS off.
+  const stockMethod = saleStockMethod({
+    movedStock: await hasStockHistory(session.tenantId, "sale", input.invoiceId),
+    namesStockItem: await hasTrackedItem(session.tenantId, ((existing.lineItems ?? []) as LineItem[]).map((l) => l.itemId)),
+  });
+  const keepStock = stockMethod === "keep";
+  if (stockMethod !== "none") {
+    await assertInventoryDate(session.tenantId, input.invoiceDate, validLines, { keepStock });
+    await assertStockAvailable(session.tenantId, validLines, { date: input.invoiceDate, excludeSource: { sourceType: "sale", sourceId: input.invoiceId }, keepStock });
+  }
 
   const paid = round2(input.payments.filter((p) => p.accountId && p.amount > 0).reduce((s, p) => s + p.amount, 0));
   if (paid > total + 0.004) throw new Error("Recorded payment exceeds the invoice total");
@@ -429,11 +438,15 @@ export async function updateSingleInvoice(input: UpdateSingleInvoiceInput) {
   );
   await deleteEmbeddedPaymentsForInvoice(session.tenantId, input.invoiceId);
   await unwindStock(session.tenantId, { date: existing.invoiceDate, sourceType: "sale", sourceId: input.invoiceId, userId: session.userId });
-  const issued = await moveStock(
-    session.tenantId,
-    { type: "sale", date: input.invoiceDate, sourceType: "sale", sourceId: input.invoiceId, userId: session.userId },
-    validLines.map((l) => ({ itemId: l.itemId, quantity: -l.quantity }))
-  );
+  const issued =
+    stockMethod === "none"
+      ? { value: 0 }
+      : await moveStock(
+          session.tenantId,
+          { type: "sale", date: input.invoiceDate, sourceType: "sale", sourceId: input.invoiceId, userId: session.userId },
+          validLines.map((l) => ({ itemId: l.itemId, quantity: -l.quantity })),
+          { keepStock }
+        );
 
   await db
     .update(salesInvoices)

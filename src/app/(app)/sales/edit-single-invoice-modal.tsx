@@ -12,6 +12,7 @@ export function EditSingleInvoiceModal({
   invoiceId,
   customers,
   items,
+  trackCogs,
   cashBankAccounts,
   customerBalances,
   vatRate,
@@ -20,6 +21,7 @@ export function EditSingleInvoiceModal({
   invoiceId: string;
   customers: Customer[];
   items: Item[];
+  trackCogs: boolean;
   cashBankAccounts: CashBankGroup[];
   customerBalances: Record<string, number>;
   vatRate: number;
@@ -61,6 +63,7 @@ export function EditSingleInvoiceModal({
           <SingleInvoiceForm
             customers={customers}
             items={items}
+            trackCogs={trackCogs}
             cashBankAccounts={cashBankAccounts}
             customerBalances={customerBalances}
             vatRate={vatRate}

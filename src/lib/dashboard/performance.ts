@@ -10,8 +10,10 @@ export * from "./performance-rules";
 const num = (v: string | number | null | undefined) => Number(v ?? 0);
 
 export type Performance = PerformanceView & {
-  /** Whether the Cost of goods sold card is shown: only for an organization that keeps stock and has posted some. */
+  /** Whether the Cost of goods sold card is shown: only with Track COGS on and some posted. */
   showCogs: boolean;
+  /** With Track COGS off: the same place shows total purchases, and the `cogs` figures here hold them. */
+  showPurchases: boolean;
   trackInventory: boolean;
   stockLossesInCogs: boolean;
 };
@@ -30,8 +32,9 @@ async function cogsAccountIds(tenantId: string, includeStockLosses: boolean): Pr
 /**
  * Revenue, cost of goods sold and other expenses by day, from the ledger, for the period, the period before, the same period a year ago and the
  * last twelve months (whichever reaches furthest back): one grouped query, then the rules work out the comparisons and the expectation.
- * An organization that keeps no stock has no cost of goods sold: anything older posted there is counted with the other expenses, so profit
- * stays right, and the card is not shown.
+ * With Track COGS off, what purchase bills and purchase returns put on expense accounts (not VAT that is claimed back) is shown as Purchases, in the
+ * place cost of goods sold takes otherwise. Anything older posted to cost of goods sold by a sale is counted with the other expenses, once, so profit
+ * stays right.
  */
 export async function loadPerformance(tenantId: string, range: { from: string; to: string }, calendar: CalendarSystem, today: string): Promise<Performance> {
   const settings = await getInventorySettings(tenantId);
@@ -42,7 +45,8 @@ export async function loadPerformance(tenantId: string, range: { from: string; t
   const latest = range.to;
 
   const isCogs = cogsIds.length > 0 ? inArray(accounts.id, cogsIds) : sql`false`;
-  const cls = sql<string>`case when ${accounts.category} = 'income' then 'revenue' when ${isCogs} then 'cogs' else 'expense' end`;
+  const secondFigure = settings.trackInventory ? isCogs : sql`${journalEntries.sourceType} in ('purchase', 'purchase_return')`;
+  const cls = sql<string>`case when ${accounts.category} = 'income' then 'revenue' when ${secondFigure} then 'cogs' else 'expense' end`;
   const grouped = await db
     .select({ day: journalEntries.entryDate, cls, debit: sql<string>`sum(${journalLines.debitAmount})`, credit: sql<string>`sum(${journalLines.creditAmount})` })
     .from(journalLines)
@@ -59,11 +63,10 @@ export async function loadPerformance(tenantId: string, range: { from: string; t
     else d.expenses += num(g.debit) - num(g.credit);
     byDay.set(g.day, d);
   }
-  let rows = [...byDay.values()];
-  if (!settings.trackInventory) rows = rows.map((r) => ({ ...r, expenses: r.expenses + r.cogs, cogs: 0 }));
+  const rows = [...byDay.values()];
 
   const view = buildPerformance({ rows, from: range.from, to: range.to, today, calendar });
   const showCogs = settings.trackInventory && rows.some((r) => Math.abs(r.cogs) > 0.004);
-  return { ...view, showCogs, trackInventory: settings.trackInventory, stockLossesInCogs: settings.overviewStockLossesInCogs };
+  return { ...view, showCogs, showPurchases: !settings.trackInventory, trackInventory: settings.trackInventory, stockLossesInCogs: settings.overviewStockLossesInCogs };
 }
 

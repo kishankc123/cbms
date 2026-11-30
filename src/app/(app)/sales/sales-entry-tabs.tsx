@@ -23,6 +23,7 @@ export function SalesEntryTabs({
   draftScope,
   customers,
   items,
+  trackCogs,
   vatRate,
   cashBankAccounts,
   customerBalances,
@@ -33,6 +34,7 @@ export function SalesEntryTabs({
   draftScope: string;
   customers: Customer[];
   items: Item[];
+  trackCogs: boolean;
   vatRate: number;
   cashBankAccounts: CashBankGroup[];
   customerBalances: Record<string, number>;
@@ -77,6 +79,7 @@ export function SalesEntryTabs({
         <SingleInvoiceForm
           customers={customers}
           items={items}
+          trackCogs={trackCogs}
           cashBankAccounts={cashBankAccounts}
           customerBalances={customerBalances}
           vatRate={vatRate}

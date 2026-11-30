@@ -37,6 +37,9 @@ export function StockableTabs({
   bills,
   paymentModes,
   items,
+  trackCogs,
+  suggestions,
+  typedCategories,
   cashBankAccounts,
   vendorBalances,
   vatRate,
@@ -45,6 +48,11 @@ export function StockableTabs({
   bills: Bill[];
   paymentModes: Record<string, string[]>;
   items: Item[];
+  /** Whether new lines are picked as stock items. Off: they are typed, and booked to Purchases. */
+  trackCogs: boolean;
+  suggestions: Item[];
+  /** With Track COGS off, the Purchases account and its sub-accounts. */
+  typedCategories: { id: string; code: string; name: string }[];
   cashBankAccounts: CashBankGroup[];
   vendorBalances: Record<string, number>;
   vatRate: number;
@@ -99,11 +107,13 @@ export function StockableTabs({
         </div>
       )}
 
-      {tab === "invoices" && <BillsTable vendors={vendors} bills={bills} paymentModes={paymentModes} onEdit={setEditingBillId} />}
+      {tab === "invoices" && <BillsTable vendors={vendors} bills={bills} paymentModes={paymentModes} onEdit={setEditingBillId} markStock={!trackCogs} />}
       {tab === "single" && (
         <PurchaseInvoiceForm
           vendors={vendors}
           items={items}
+          typed={!trackCogs}
+          suggestions={suggestions}
           cashBankAccounts={cashBankAccounts}
           vatRate={vatRate}
           onDirtyChange={setDirty}
@@ -111,7 +121,7 @@ export function StockableTabs({
         />
       )}
 
-      {tab === "multi" && <AmountPurchaseGrid vendors={vendors} categories={[]} cashBankAccounts={cashBankAccounts} vendorBalances={vendorBalances} vatRate={vatRate} pending onDirtyChange={setDirty} />}
+      {tab === "multi" && <AmountPurchaseGrid vendors={vendors} categories={trackCogs ? [] : typedCategories} cashBankAccounts={cashBankAccounts} vendorBalances={vendorBalances} vatRate={vatRate} pending={trackCogs} onDirtyChange={setDirty} />}
 
       {tab === "import" && <ImportItems />}
 
@@ -128,6 +138,7 @@ export function StockableTabs({
           billId={editingBillId}
           vendors={vendors}
           items={items}
+          suggestions={suggestions}
           cashBankAccounts={cashBankAccounts}
           vatRate={vatRate}
           onClose={() => setEditingBillId(null)}

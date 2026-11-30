@@ -225,8 +225,8 @@ function visibleNav(items: NavEntry[], session: Awaited<ReturnType<typeof requir
   const allowed = (access: string | undefined) => !access || (access === "admin" ? isOrgAdmin(session.role) : can(session, access, "view"));
   return items
     .map((original) => {
-      // An organization that does not keep stock has one Purchases entry: bills are entered by amount.
-      const item = !trackInventory && original.href === "/purchases" ? { ...original, children: [{ href: "/purchases/stockable", label: "Purchases" }] } : !trackInventory && original.href === "/inventory" ? { ...original, label: "Items" } : original;
+      // With Track COGS off no stock is kept, so the Inventory menu is just the list of items. Purchases look the same either way.
+      const item = !trackInventory && original.href === "/inventory" ? { ...original, label: "Items" } : original;
       if (!item.children) return allowed(NAV_ACCESS[item.href]) ? item : null;
       const own = NAV_ACCESS[item.href];
       const children = item.children.filter((c) => allowed(NAV_ACCESS[c.href] ?? own));

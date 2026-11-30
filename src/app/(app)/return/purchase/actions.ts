@@ -12,7 +12,8 @@ import { findControlAccount } from "@/lib/ledger/control-accounts";
 import { getOrCreateSupplierPayableAccountId } from "@/lib/ledger/subledger-accounts";
 import { assertPeriodOpen } from "@/lib/compliance/period-lock";
 import { resettleParty } from "@/lib/ledger/party-settlement";
-import { allocateProportional, assertTrackingOn, assertInventoryDate, assertItemsUsable, assertStockTimeline, moveStock, unwindStock } from "@/lib/inventory/stock";
+import { allocateProportional, assertInventoryDate, assertItemsUsable, assertStockTimeline, getTrackInventory, moveStock, unwindStock } from "@/lib/inventory/stock";
+import { getOrCreatePurchasesAccount } from "@/lib/ledger/purchases-accounts";
 import { recalculateAfter } from "@/lib/inventory/recalc";
 import { inputVatClaimable } from "@/lib/purchases/vat";
 import { getTaxRate } from "@/lib/compliance/tax-rates";
@@ -27,6 +28,8 @@ export type PurchaseReturnInput = {
   /** True when the goods came on a VAT bill, so the input VAT is claimed back too — on the lines that carried it: each line says whether it is taxable. */
   withVat: boolean;
   lines: PurchaseLineItem[];
+  /** With Track COGS off: these goods are held in stock (bought while it was on), so they leave stock and come off Inventory. */
+  oldStock?: boolean;
 };
 
 function computeLine(line: PurchaseLineItem, vatRate: number) {
@@ -44,12 +47,15 @@ function refresh() {
 /**
  * Records a purchase return (credit note to the supplier): goods sent back. It undoes part of a purchase:
  *   Dr the supplier's payable account (total)  /  Cr Inventory (taxable) + Cr Tax Receivable (input VAT)
- * and takes the quantity out of stock.
+ * and takes the quantity out of stock. With Track COGS off the lines are typed text: Purchases is credited instead of Inventory and no stock moves,
+ * unless the goods are ones still held in stock (`oldStock`).
  */
 export async function createPurchaseReturn(input: PurchaseReturnInput) {
   const session = await requireTenantSession();
   if (!can(session, "purchases", "create")) throw new Error("Not permitted");
-  await assertTrackingOn(session.tenantId, "Returns of stocked goods");
+  const tracking = await getTrackInventory(session.tenantId);
+  const keepStock = Boolean(input.oldStock);
+  const typed = !tracking && !keepStock;
 
   const noteNumber = input.noteNumber.trim();
   if (!noteNumber) throw new Error("Credit note number is required");
@@ -82,12 +88,14 @@ export async function createPurchaseReturn(input: PurchaseReturnInput) {
       const { taxTreatment, ...rest } = l;
       return input.withVat && taxTreatment && taxTreatment !== "taxable" ? { ...rest, taxTreatment } : rest;
     });
-  if (validLines.length === 0) throw new Error("Add at least one item line");
+  if (validLines.length === 0) throw new Error("Add at least one line with a rate and quantity");
+  if (typed && validLines.some((l) => l.itemId)) throw new Error("Track COGS is off, so lines are typed as text. To send back goods held in stock, choose the option for old stock items.");
+  if (!tracking && keepStock && validLines.some((l) => !l.itemId)) throw new Error("Choose the stock item on every line of a return of old stock items");
   await assertItemsUsable(session.tenantId, validLines);
-  await assertInventoryDate(session.tenantId, input.noteDate, validLines);
+  await assertInventoryDate(session.tenantId, input.noteDate, validLines, { keepStock });
 
   // You can't send back more than you hold — on that date, and from then on.
-  await assertStockTimeline(session.tenantId, { add: validLines.map((l) => ({ itemId: l.itemId, date: input.noteDate, quantity: -l.quantity })) });
+  await assertStockTimeline(session.tenantId, { add: validLines.map((l) => ({ itemId: l.itemId, date: input.noteDate, quantity: -l.quantity })), keepStock });
 
   const computed = validLines.map((l) => computeLine(l, lineVatRate("vat", l.taxTreatment, vatRate)));
   const subtotal = round2(computed.reduce((s, c) => s + c.taxable, 0));
@@ -95,9 +103,10 @@ export async function createPurchaseReturn(input: PurchaseReturnInput) {
   const total = round2(subtotal + taxAmount);
 
   const apId = await getOrCreateSupplierPayableAccountId(session.tenantId, input.vendorId);
-  const inventory = await findControlAccount(session.tenantId, ["1200"], "Inventory");
-  if (!inventory) throw new Error("No Inventory account found — add one to the Chart of Accounts first");
-  // Without a VAT registration the VAT on the original purchase was part of the cost, so it comes back off Inventory.
+  // What the goods were booked to comes off: Purchases for typed lines, otherwise Inventory.
+  const goodsAccount = typed ? await getOrCreatePurchasesAccount(session.tenantId) : await findControlAccount(session.tenantId, ["1200"], "Inventory");
+  if (!goodsAccount) throw new Error("No Inventory account found — add one to the Chart of Accounts first");
+  // Without a VAT registration the VAT on the original purchase was part of the cost, so it comes back off the same account.
   const claimable = await inputVatClaimable(session.tenantId);
   let taxReceivableId: string | null = null;
   if (taxAmount > 0 && claimable) {
@@ -130,12 +139,12 @@ export async function createPurchaseReturn(input: PurchaseReturnInput) {
       session.tenantId,
       { type: "purchase_return", date: input.noteDate, sourceType: "purchase_return", sourceId: note.id, userId: session.userId },
       validLines.map((l, i) => ({ itemId: l.itemId, quantity: -l.quantity, value: values[i] })),
-      { allowNegative: false }
+      { allowNegative: false, keepStock }
     );
     stockApplied = true;
     const lines: PostLineInput[] = [
       { accountId: apId, debitAmount: total, description: `Credit note ${noteNumber}` },
-      { accountId: inventory.id, creditAmount: taxReceivableId ? subtotal : total, description: `Purchase return ${noteNumber}` },
+      { accountId: goodsAccount.id, creditAmount: taxReceivableId ? subtotal : total, description: `Purchase return ${noteNumber}` },
     ];
     if (taxAmount > 0 && taxReceivableId) lines.push({ accountId: taxReceivableId, creditAmount: taxAmount, description: `Tax on purchase return ${noteNumber}` });
     await postJournalEntry({

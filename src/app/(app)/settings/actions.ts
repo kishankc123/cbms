@@ -8,6 +8,7 @@ import { requireTenantSession, can } from "@/lib/session";
 import { INVOICE_NUMBER_FORMATS } from "@/lib/invoice-number";
 import { logAuditEvent } from "@/lib/audit";
 import { saveCompanyProfile } from "@/lib/company-profile";
+import { getCogsSwitchSummary, moveStockToCost } from "@/lib/inventory/cogs-switch";
 
 export async function updateCompanyDetails(formData: FormData) {
   const session = await requireTenantSession();
@@ -27,14 +28,22 @@ export async function updateCompanyDetails(formData: FormData) {
   revalidatePath("/compliance");
 }
 
-// Whether this organization keeps stock and works out cost of goods sold. Turning it off only changes how NEW purchases are entered (by bill
-// amount, with no item lines); stock already in the books stays where it is.
-export async function updateTrackInventory(input: { track: boolean }) {
+/** What is already in the books that was entered with stock, shown before Track COGS is turned off. */
+export async function getTrackCogsSummary() {
+  const session = await requireTenantSession();
+  if (!can(session, "settings", "view")) throw new Error("Not permitted");
+  return getCogsSwitchSummary(session.tenantId);
+}
+
+// "Track COGS": whether lines are linked to stock items and cost of goods sold is worked out. Changing it only changes how NEW records are entered;
+// saved ones keep their method. Turning it off can also move the Inventory balance to cost, in one voucher, on a chosen date.
+export async function updateTrackInventory(input: { track: boolean; moveStockToCostOn?: string }) {
   const session = await requireTenantSession();
   if (!can(session, "settings", "edit")) throw new Error("Not permitted");
   const track = Boolean(input.track);
+  const moved = !track && input.moveStockToCostOn ? await moveStockToCost(session.tenantId, session.userId, input.moveStockToCostOn) : null;
   await db.insert(inventorySettings).values({ tenantId: session.tenantId, trackInventory: track }).onConflictDoUpdate({ target: inventorySettings.tenantId, set: { trackInventory: track } });
-  await logAuditEvent({ tenantId: session.tenantId, userId: session.userId, action: "track_inventory_changed", entityType: "inventory_settings", entityId: session.tenantId, after: { trackInventory: track } });
+  await logAuditEvent({ tenantId: session.tenantId, userId: session.userId, action: "track_inventory_changed", entityType: "inventory_settings", entityId: session.tenantId, after: { trackInventory: track, ...(moved ? { stockMovedToCost: moved } : {}) } });
   revalidatePath("/", "layout");
 }
 

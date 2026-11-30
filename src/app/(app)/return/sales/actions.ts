@@ -20,7 +20,14 @@ import { recalculateAfter } from "@/lib/inventory/recalc";
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export type SalesReturnLine = { itemId: string | null; description: string; rate: number; quantity: number; discount: number };
-export type SalesReturnInput = { noteNumber: string; noteDate: string; customerId: string; lines: SalesReturnLine[] };
+export type SalesReturnInput = {
+  noteNumber: string;
+  noteDate: string;
+  customerId: string;
+  lines: SalesReturnLine[];
+  /** With Track COGS off: these goods were sold while it was on, so they go back into stock and their cost comes back. */
+  oldStock?: boolean;
+};
 
 function computeLine(line: SalesReturnLine, vatRate: number) {
   const gross = round2(line.rate * line.quantity);
@@ -70,7 +77,8 @@ export async function createSalesReturn(input: SalesReturnInput) {
   const validLines = input.lines.filter((l) => l.quantity > 0 && l.rate > 0);
   if (validLines.length === 0) throw new Error("Add at least one item line");
   await assertItemsUsable(session.tenantId, validLines);
-  await assertInventoryDate(session.tenantId, input.noteDate, validLines);
+  const keepStock = Boolean(input.oldStock);
+  await assertInventoryDate(session.tenantId, input.noteDate, validLines, { keepStock });
 
   const computed = validLines.map((l) => computeLine(l, vatRate));
   const grossAmount = round2(computed.reduce((s, c) => s + c.gross, 0));
@@ -128,7 +136,8 @@ export async function createSalesReturn(input: SalesReturnInput) {
     const restocked = await moveStock(
       session.tenantId,
       { type: "sales_return", date: input.noteDate, sourceType: "sales_return", sourceId: note.id, userId: session.userId },
-      validLines.map((l) => ({ itemId: l.itemId, quantity: l.quantity }))
+      validLines.map((l) => ({ itemId: l.itemId, quantity: l.quantity })),
+      { keepStock }
     );
     stockApplied = true;
     const cost = Math.abs(restocked.value);
@@ -200,7 +209,7 @@ export async function voidSalesReturn(formData: FormData) {
   if (note.status === "void") throw new Error("Debit note is already void");
 
   // The returned goods must still be there to take back out (checked before anything is reversed).
-  await assertStockTimeline(session.tenantId, { excludeSource: { sourceType: "sales_return", sourceId: note.id } });
+  await assertStockTimeline(session.tenantId, { excludeSource: { sourceType: "sales_return", sourceId: note.id }, keepStock: true });
   await unwindStock(session.tenantId, { date: todayIso(), sourceType: "sales_return", sourceId: note.id, userId: session.userId });
   await reverseAllActiveEntriesForSource(session.tenantId, note.id, session.userId, `Void of debit note ${note.noteNumber}`);
   await db.update(salesReturns).set({ status: "void" }).where(eq(salesReturns.id, id));
