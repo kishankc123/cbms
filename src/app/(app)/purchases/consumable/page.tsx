@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { getCashBankAccounts } from "@/lib/ledger/cash-bank-accounts";
 import { getCogsSubGroups } from "@/lib/ledger/control-accounts";
 import { getSupplierBalances } from "@/lib/ledger/supplier-balances";
+import { getPurchaseCategories } from "@/lib/ledger/purchases-accounts";
 import { ConsumablePurchaseTabs } from "../consumable-purchase-tabs";
 
 // "Consumable purchase" was previously labeled "Cash purchase" — purchaseType stays "cash" internally; only the
@@ -18,7 +19,7 @@ export default async function ConsumablePurchasePage() {
   if (denied) return denied;
   const session = await requireTenantSession();
 
-  const [vendorList, billList, categoryAccounts, cashBankAccounts, vatRate, vendorBalances] = await Promise.all([
+  const [vendorList, billList, categoryAccounts, cashBankAccounts, vatRate, vendorBalances, purchaseCategories] = await Promise.all([
     db.select().from(vendors).where(eq(vendors.tenantId, session.tenantId)).orderBy(asc(vendors.name)),
     db
       .select()
@@ -29,6 +30,7 @@ export default async function ConsumablePurchasePage() {
     getCashBankAccounts(session.tenantId),
     getCurrentTaxRate(session.tenantId, "vat"),
     getSupplierBalances(session.tenantId),
+    getPurchaseCategories(session.tenantId),
   ]);
 
   const paymentModes = await paymentModesByBill(session.tenantId, billList.map((b) => b.id));
@@ -42,6 +44,7 @@ export default async function ConsumablePurchasePage() {
         bills={billList}
         paymentModes={paymentModes}
         categoryAccounts={categoryAccounts}
+        editCategoryAccounts={[...categoryAccounts, ...purchaseCategories]}
         cashBankAccounts={cashBankAccounts}
         vendorBalances={vendorBalances}
         vatRate={vatRate}

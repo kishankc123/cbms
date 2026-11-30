@@ -14,7 +14,7 @@ vi.mock("@/lib/session", () => ({
   can: () => true,
 }));
 
-const { recordAmountPurchases, updateCashPurchase, voidBill } = await import("./actions");
+const { recordAmountPurchases, updatePurchaseInvoice, voidBill } = await import("./actions");
 
 vi.setConfig({ testTimeout: 240_000 });
 
@@ -39,8 +39,8 @@ afterAll(async () => {
 });
 
 describe("purchases recorded by amount only", () => {
-  it("are refused while the organization keeps stock", async () => {
-    await expect(recordAmountPurchases({ rows: [row({ payments: [{ accountId: await cashId(), amount: 1000 }] })] })).rejects.toThrow(/keeps stock/);
+  it("are refused while Track COGS is on", async () => {
+    await expect(recordAmountPurchases({ rows: [row({ payments: [{ accountId: await cashId(), amount: 1000 }] })] })).rejects.toThrow(/Track COGS is on/);
   });
 
   it("book the amount to Purchases, outside Cost of Goods Sold, without touching stock", async () => {
@@ -57,7 +57,8 @@ describe("purchases recorded by amount only", () => {
     expect(await db.select().from(stockMovements).where(eq(stockMovements.tenantId, org.tenantId))).toHaveLength(0);
     for (const c of await getCogsSubGroups(org.tenantId)) expect(await balanceOf(c.id)).toBe(0);
     const bills = await db.select().from(purchaseBills).where(eq(purchaseBills.tenantId, org.tenantId));
-    expect(bills.map((b) => [b.purchaseType, b.status, Number(b.total)]).sort()).toEqual([["cash", "paid", 1000], ["cash", "paid", 400]]);
+    // they are stockable purchases, with nothing left to add
+    expect(bills.map((b) => [b.purchaseType, b.detailsPending, b.status, Number(b.total)]).sort()).toEqual([["credit", false, "paid", 1000], ["credit", false, "paid", 400]]);
   });
 
   it("only accepts the Purchases account, its sub-accounts or a COGS sub-group as the category", async () => {
@@ -70,7 +71,7 @@ describe("purchases recorded by amount only", () => {
   it("can be edited and voided like any other bill, and the Purchases balance follows", async () => {
     const cash = await cashId();
     const [bill] = await db.select().from(purchaseBills).where(and(eq(purchaseBills.tenantId, org.tenantId), eq(purchaseBills.total, "1000.00")));
-    await updateCashPurchase({ billId: bill.id, billNumber: bill.billNumber, billDate: "2026-10-05", vendorId: "", billType: "no_bill", lines: [{ description: "", categoryId: purchasesId, rate: 1200, quantity: 1, discount: 0 }], payments: [{ accountId: cash, amount: 1200 }] });
+    await updatePurchaseInvoice({ billId: bill.id, invoiceNumber: bill.billNumber, invoiceDate: "2026-10-05", vendorId: "", billType: "no_bill", lines: [{ itemId: null, categoryId: purchasesId, description: "", rate: 1200, quantity: 1, discount: 0 }], payments: [{ accountId: cash, amount: 1200 }] });
     expect(await balanceOf(purchasesId)).toBe(1600);
     const fd = new FormData();
     fd.set("billId", bill.id);

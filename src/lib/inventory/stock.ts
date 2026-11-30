@@ -68,7 +68,7 @@ export async function getInventorySettings(tenantId: string) {
   };
 }
 
-/** Whether the organization keeps stock and works out COGS (the default). Off means purchases are recorded by amount only. */
+/** "Track COGS" (the default): bill and invoice lines are linked to stock items and cost of goods sold is worked out. Off means lines are typed as text. */
 export async function getTrackInventory(tenantId: string): Promise<boolean> {
   return (await getInventorySettings(tenantId)).trackInventory;
 }
@@ -84,10 +84,10 @@ export async function getOpeningDate(tenantId: string): Promise<string | null> {
 
 export class InventoryDateError extends Error {}
 
-/** Refuses work that needs stock when the organization has turned inventory tracking off (Settings > General). */
+/** Refuses work that needs stock when the organization has turned Track COGS off (Settings > General). */
 export async function assertTrackingOn(tenantId: string, what: string) {
   if (!(await getTrackInventory(tenantId))) {
-    throw new Error(`${what} need inventory tracking, which is turned off for this organization. Turn on "Track inventory" in Settings > General to use them, or record the amount under Purchases.`);
+    throw new Error(`${what} need Track COGS, which is turned off for this organization. Turn it on in Settings > General to use them.`);
   }
 }
 
@@ -95,14 +95,14 @@ export async function assertTrackingOn(tenantId: string, what: string) {
  * Nothing that moves stock may be dated before the Inventory Opening Date — it would fall outside the inventory history. Until an
  * opening date has been set there is no limit. Documents without any item lines don't touch stock, so they are not held to it.
  */
-export async function assertInventoryDate(tenantId: string, date: string, lines: { itemId?: string | null }[] = [{ itemId: "x" }]) {
+export async function assertInventoryDate(tenantId: string, date: string, lines: { itemId?: string | null }[] = [{ itemId: "x" }], opts: { keepStock?: boolean } = {}) {
   const ids = lines.map((l) => l.itemId).filter((id): id is string => Boolean(id));
   if (ids.length === 0) return;
   // The "x" sentinel default is an internal signal (moveStock uses it after already filtering to real tracked lines),
   // not a real item — skip the DB round trip for it rather than looking it up.
   if (!(ids.length === 1 && ids[0] === "x") && (await trackedItemIds(tenantId, ids)).size === 0) return;
   const settings = await getInventorySettings(tenantId);
-  if (!settings.trackInventory) return; // no stock is kept, so there is no inventory history to be before
+  if (!settings.trackInventory && !opts.keepStock) return; // no stock is kept, so there is no inventory history to be before
   const opening = settings.openingDate;
   if (!opening || date >= opening) return;
   const [t] = await db.select({ calendar: tenants.calendarSystem }).from(tenants).where(eq(tenants.id, tenantId)).limit(1);
@@ -149,19 +149,20 @@ async function applyMovement(tx: Tx, tenantId: string, ctx: StockCtx, itemId: st
  * Returns the total value moved (signed: negative when stock went out) — for a sale, that is the cost of goods sold.
  * Costs here follow the stock as it is now; \`recalculateItems\` puts them right if the document is backdated.
  */
-export async function moveStock(tenantId: string, ctx: StockCtx, lines: StockLine[], opts: { allowNegative?: boolean } = {}): Promise<{ value: number }> {
+export async function moveStock(tenantId: string, ctx: StockCtx, lines: StockLine[], opts: { allowNegative?: boolean; keepStock?: boolean } = {}): Promise<{ value: number }> {
   const candidates = lines.filter((l) => l.itemId && round3(l.quantity) !== 0);
   if (candidates.length === 0) return { value: 0 };
-  // An organization that does not keep stock: a sale or a sales return leaves stock (and so cost of goods sold) alone, and nothing else may move it.
+  // With Track COGS off, a new sale or sales return leaves stock (and so cost of goods sold) alone, and nothing else may move it. `keepStock` is for a
+  // document that belongs to the stock history already (see record-method.ts): it keeps moving stock whatever the setting says now.
   const settings = await getInventorySettings(tenantId);
-  if (!settings.trackInventory && ctx.type !== "recost") {
+  if (!settings.trackInventory && !opts.keepStock && ctx.type !== "recost") {
     if (ctx.type === "sale" || ctx.type === "sales_return") return { value: 0 };
-    throw new Error("Stock can't be moved while inventory tracking is turned off. Turn on \"Track inventory\" in Settings > General to work with stock.");
+    throw new Error("Stock can't be moved while Track COGS is turned off. Turn it on in Settings > General to work with stock.");
   }
   const tracked = await trackedItemIds(tenantId, candidates.map((l) => l.itemId));
   const real = candidates.filter((l) => tracked.has(l.itemId as string));
   if (real.length === 0) return { value: 0 };
-  if (ctx.type !== "opening" && ctx.type !== "recost") await assertInventoryDate(tenantId, ctx.date);
+  if (ctx.type !== "opening" && ctx.type !== "recost") await assertInventoryDate(tenantId, ctx.date, undefined, { keepStock: opts.keepStock });
   const allowNegative = opts.allowNegative ?? settings.allowNegativeStock;
 
   return db.transaction(async (tx) => {
@@ -229,9 +230,9 @@ function tooLow(name: string, lowest: number, date: string | null, requested: nu
  * (signed quantities, dated) and \`excludeSource\` is a document about to be undone or replaced. Skipped when the organization allows
  * negative stock.
  */
-export async function assertStockTimeline(tenantId: string, opts: { add?: { itemId?: string | null; date: string; quantity: number }[]; excludeSource?: { sourceType: string; sourceId?: string } }) {
+export async function assertStockTimeline(tenantId: string, opts: { add?: { itemId?: string | null; date: string; quantity: number }[]; excludeSource?: { sourceType: string; sourceId?: string }; keepStock?: boolean }) {
   const settings = await getInventorySettings(tenantId);
-  if (!settings.trackInventory || settings.allowNegativeStock) return;
+  if ((!settings.trackInventory && !opts.keepStock) || settings.allowNegativeStock) return;
   const candidates = (opts.add ?? []).filter((a) => a.itemId && a.quantity !== 0);
   const tracked = await trackedItemIds(tenantId, candidates.map((a) => a.itemId));
   const add = candidates.filter((a) => tracked.has(a.itemId as string));
@@ -260,8 +261,8 @@ export async function assertStockTimeline(tenantId: string, opts: { add?: { item
 }
 
 /** Refuses a document that would take more out of stock than there is (on its date, and from then on), unless negative stock is allowed. */
-export async function assertStockAvailable(tenantId: string, lines: { itemId?: string | null; quantity: number }[], opts: { date: string; excludeSource?: { sourceType: string; sourceId?: string } }) {
-  await assertStockTimeline(tenantId, { add: lines.filter((l) => l.quantity > 0).map((l) => ({ itemId: l.itemId, date: opts.date, quantity: -l.quantity })), excludeSource: opts.excludeSource });
+export async function assertStockAvailable(tenantId: string, lines: { itemId?: string | null; quantity: number }[], opts: { date: string; excludeSource?: { sourceType: string; sourceId?: string }; keepStock?: boolean }) {
+  await assertStockTimeline(tenantId, { add: lines.filter((l) => l.quantity > 0).map((l) => ({ itemId: l.itemId, date: opts.date, quantity: -l.quantity })), excludeSource: opts.excludeSource, keepStock: opts.keepStock });
 }
 
 // The movements of a source that are still in force: not themselves an undoing, and not yet undone.
@@ -295,6 +296,36 @@ export async function unwindStock(tenantId: string, ctx: Omit<StockCtx, "type">,
     }
   });
   return active.length;
+}
+
+/** Whether stock was ever kept: anything has moved. */
+export async function hasStockRecords(tenantId: string): Promise<boolean> {
+  const rows = await db.select({ id: stockMovements.id }).from(stockMovements).where(eq(stockMovements.tenantId, tenantId)).limit(1);
+  return rows.length > 0;
+}
+
+/** Whether any of these items is one whose stock is kept. */
+export async function hasTrackedItem(tenantId: string, ids: (string | null | undefined)[]): Promise<boolean> {
+  return (await trackedItemIds(tenantId, ids)).size > 0;
+}
+
+/** Whether a document ever moved stock, including movements since undone. */
+export async function hasStockHistory(tenantId: string, sourceType: string, sourceId: string): Promise<boolean> {
+  const rows = await db.select({ id: stockMovements.id }).from(stockMovements).where(and(eq(stockMovements.tenantId, tenantId), eq(stockMovements.sourceType, sourceType), eq(stockMovements.sourceId, sourceId))).limit(1);
+  return rows.length > 0;
+}
+
+/** Takes every item's remaining quantity and value out of stock, as one document. Used when the stock's value is moved to cost on switching Track COGS off. */
+export async function takeOutAllStock(tenantId: string, ctx: Omit<StockCtx, "type">): Promise<void> {
+  await db.transaction(async (tx) => {
+    const rows = await tx.select().from(items).where(eq(items.tenantId, tenantId)).for("update");
+    for (const item of rows) {
+      const quantity = round3(-Number(item.stockQuantity));
+      const value = round2(-Number(item.stockValue));
+      if (quantity === 0 && value === 0) continue;
+      await applyMovement(tx, tenantId, { ...ctx, type: "adjustment" }, item.id, quantity, value);
+    }
+  });
 }
 
 /** Everything the stock cards say about one item, oldest first — its quantity and value running as it goes. */

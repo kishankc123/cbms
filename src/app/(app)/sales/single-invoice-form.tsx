@@ -5,6 +5,7 @@ import { useOpeningDateGuard } from "@/components/inventory/opening-date";
 import { useRouter } from "next/navigation";
 import { useWithAdded } from "@/components/quick-add/use-with-added";
 import { CustomerSelect, ItemSelect } from "@/components/quick-add/pickers";
+import { LineDescription } from "@/components/line-description";
 import { useProblem, type FieldRules } from "@/components/problem-dialog";
 import { createSingleInvoice, updateSingleInvoice, updateReconciledSalesInvoice, type SalesBillType } from "./actions";
 import { PaymentModal } from "./payment-modal";
@@ -96,6 +97,7 @@ const calculatedCellCls = "rounded bg-gray-50 px-1.5 py-1 text-sm text-center te
 export function SingleInvoiceForm({
   customers: customersProp,
   items: itemsProp,
+  trackCogs,
   cashBankAccounts,
   customerBalances,
   vatRate,
@@ -107,6 +109,8 @@ export function SingleInvoiceForm({
 }: {
   customers: Customer[];
   items: Item[];
+  /** Whether new lines are picked as stock items. Off: they are typed. */
+  trackCogs: boolean;
   cashBankAccounts: CashBankGroup[];
   customerBalances: Record<string, number>;
   vatRate: number;
@@ -121,6 +125,8 @@ export function SingleInvoiceForm({
   // Options plus anything just created with "Add new" (the server list catches up after a refresh).
   const [customers, addCustomer] = useWithAdded(customersProp);
   const [items, addItem] = useWithAdded(itemsProp);
+  // A saved invoice is edited the way it was saved: with items if any line names one, as typed text if its lines are typed.
+  const typed = initial ? !initial.lines.some((l) => l.itemId) && (!trackCogs || initial.lines.some((l) => l.description.trim())) : !trackCogs;
   const [invoiceDate, setInvoiceDate] = useState(initial?.invoiceDate ?? today());
   const [dueDate, setDueDate] = useState(initial?.dueDate ?? "");
   // Holds only a hand-typed override; while empty and untouched, the field displays (and submits)
@@ -218,6 +224,11 @@ export function SingleInvoiceForm({
     );
   }
 
+  // A typed line that names a product takes its price, if no price is entered yet.
+  function typeDescription(i: number, text: string, match: Item | undefined) {
+    setLines((prev) => prev.map((l, idx) => (idx !== i ? l : { ...l, description: text, ...(match && !l.rate ? { rate: match.sellingPrice } : {}) })));
+  }
+
   function handleAddLine() {
     setLines((prev) => [...prev, emptyLine()]);
   }
@@ -239,7 +250,7 @@ export function SingleInvoiceForm({
   const paymentStatus = paidTotal <= 0 ? "Unpaid" : remaining <= 0.005 ? "Paid" : "Partially paid";
 
   // A document dated before the Inventory Opening Date can't move stock: say so at once, and ask what to do when saving.
-  const { guard: guardOpeningDate, notice: openingDateNotice } = useOpeningDateGuard(invoiceDate, lines.some((l) => Boolean(l.itemId)));
+  const { guard: guardOpeningDate, notice: openingDateNotice } = useOpeningDateGuard(invoiceDate, !typed && lines.some((l) => Boolean(l.itemId)));
 
   async function performSave() {
     if (!guardOpeningDate()) return;
@@ -248,7 +259,7 @@ export function SingleInvoiceForm({
     if (!invoiceDate) errors.date = "Please enter the invoice date.";
     if (!customerId && !(grandTotal > 0 && remaining <= 0.005)) errors.customerId = "Choose a customer, or record the full payment to save it as a cash sale.";
     if (dueDate && dueDate < invoiceDate) errors.dueDate = "The due date can't be before the invoice date.";
-    if (!lines.some(isLineComplete)) errors.items = "Add at least one item line with a valid rate and quantity.";
+    if (!lines.some(isLineComplete)) errors.items = "Add at least one line with a valid rate and quantity.";
     setFieldErrors(errors);
     // The first problem, in the order it appears on the page.
     const first: [keyof FieldErrors, string][] = [
@@ -272,7 +283,7 @@ export function SingleInvoiceForm({
         billType,
         revenueAccountId: revenueAccountId || null,
         lines: lines.filter(isLineComplete).map((l) => ({
-          itemId: l.itemId || null,
+          itemId: typed ? null : l.itemId || null,
           description: l.description.trim(),
           rate: parseFloat(l.rate) || 0,
           quantity: parseFloat(l.quantity) || 0,
@@ -395,7 +406,7 @@ export function SingleInvoiceForm({
           </div>
           <div>
             <label className="block text-xs text-gray-500 mb-1">Revenue Account (optional)</label>
-            <RevenueAccountSelect value={revenueAccountId} onChange={setRevenueAccountId} className={inputCls} blankLabel="Item's account, else Sales Revenue" />
+            <RevenueAccountSelect value={revenueAccountId} onChange={setRevenueAccountId} className={inputCls} blankLabel={typed ? "Sales Revenue" : "Item's account, else Sales Revenue"} />
           </div>
           {lockedRecon && (
             <div className="sm:col-span-5">
@@ -407,14 +418,14 @@ export function SingleInvoiceForm({
       </section>
 
       <section className="rounded-lg border border-gray-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-semibold text-gray-900">Invoice Items</h2>
+        <h2 className="mb-3 text-sm font-semibold text-gray-900">{typed ? "Invoice lines" : "Invoice Items"}</h2>
         <fieldset disabled={lockedRecon} className="min-w-0 border-0 p-0">
 
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="text-center text-xs text-ink-2 [&_th]:whitespace-nowrap [&_th]:border-b [&_th]:border-line [&_th]:bg-app">
               <tr>
-                <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Item</th>
+                <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">{typed ? "Description" : "Item"}</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Rate</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Qty</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Gross</th>
@@ -431,6 +442,9 @@ export function SingleInvoiceForm({
                 return (
                   <tr key={i} className="border-b border-line transition-colors hover:bg-hover">
                     <td className="px-1 py-1 text-center">
+                      {typed ? (
+                        <LineDescription value={line.description} suggestions={items} lineNumber={i + 1} onChange={(text, match) => typeDescription(i, text, match)} />
+                      ) : (
                       <ItemSelect
                         value={line.itemId}
                         options={items}
@@ -443,6 +457,7 @@ export function SingleInvoiceForm({
                         }}
                         className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-[250px]"
                       />
+                      )}
                     </td>
                     <td className="px-1 py-1 text-center">
                       <AmountInput bare
@@ -506,7 +521,7 @@ export function SingleInvoiceForm({
         </div>
 
         <button type="button" onClick={handleAddLine} className="mt-2 text-sm text-gray-600 hover:text-gray-900">
-          + Add Item
+          {typed ? "+ Add line" : "+ Add Item"}
         </button>
         </fieldset>
       </section>

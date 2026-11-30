@@ -5,6 +5,7 @@ import { useOpeningDateGuard } from "@/components/inventory/opening-date";
 import { useRouter } from "next/navigation";
 import { useWithAdded } from "@/components/quick-add/use-with-added";
 import { SupplierSelect, ItemSelect } from "@/components/quick-add/pickers";
+import { LineDescription } from "@/components/line-description";
 import { createPurchaseReturn } from "./actions";
 
 import { useProblem, type FieldRules } from "@/components/problem-dialog";
@@ -71,11 +72,19 @@ const calculatedCellCls = "rounded bg-gray-50 px-1.5 py-1 text-sm text-center te
 export function PurchaseReturnForm({
   vendors: vendorsProp,
   items: itemsProp,
+  trackCogs,
+  hasOldStock,
+  suggestions,
   vatRate,
   onDirtyChange,
 }: {
   vendors: Vendor[];
   items: Item[];
+  /** Whether lines are picked as stock items. Off: they are typed. */
+  trackCogs: boolean;
+  /** Goods bought while Track COGS was on are still held in stock, so they can be returned as items. */
+  hasOldStock: boolean;
+  suggestions: Item[];
   vatRate: number;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
@@ -88,6 +97,8 @@ export function PurchaseReturnForm({
   const [vendorId, setVendorId] = useState("");
   const [lines, setLines] = useState<LineRow[]>(() => Array.from({ length: MIN_LINES }, emptyLine));
   const [withVat, setWithVat] = useState(false);
+  const [oldStock, setOldStock] = useState(false);
+  const typed = !trackCogs && !oldStock;
   const [saving, setSaving] = useState(false);
   // Problems are shown in a dialog that says why; closing it puts the cursor in the field that needs attention.
   const { report, reportError, dialog } = useProblem();
@@ -120,6 +131,14 @@ export function PurchaseReturnForm({
     );
   }
 
+  function typeDescription(i: number, text: string, match: Item | undefined) {
+    setLines((prev) =>
+      prev.map((l, idx) =>
+        idx !== i ? l : { ...l, description: text, ...(match && !l.rate ? { rate: match.purchasePrice, taxTreatment: isTreatment(match.purchaseVatTreatment) ? match.purchaseVatTreatment : l.taxTreatment } : {}) }
+      )
+    );
+  }
+
   function handleAddLine() {
     setLines((prev) => [...prev, emptyLine()]);
   }
@@ -136,7 +155,7 @@ export function PurchaseReturnForm({
   const grandDiscount = lines.reduce((s, l) => s + (parseFloat(l.discount) || 0), 0);
 
   // A document dated before the Inventory Opening Date can't move stock: say so at once, and ask what to do when saving.
-  const { guard: guardOpeningDate, notice: openingDateNotice } = useOpeningDateGuard(noteDate, lines.some((l) => Boolean(l.itemId)));
+  const { guard: guardOpeningDate, notice: openingDateNotice } = useOpeningDateGuard(noteDate, !typed && lines.some((l) => Boolean(l.itemId)));
 
   async function performSave() {
     if (!guardOpeningDate()) return;
@@ -144,7 +163,7 @@ export function PurchaseReturnForm({
     if (!noteNumber.trim()) errors.noteNumber = "Credit note number is required.";
     if (!noteDate) errors.date = "Please enter the date.";
     if (!vendorId) errors.vendorId = "Please select a supplier.";
-    if (!lines.some(isLineComplete)) errors.items = "Add at least one item line with a valid rate and quantity.";
+    if (!lines.some(isLineComplete)) errors.items = "Add at least one line with a valid rate and quantity.";
     setFieldErrors(errors);
     // The first problem, in the order it appears on the page.
     const first: [keyof FieldErrors, string][] = [
@@ -164,8 +183,9 @@ export function PurchaseReturnForm({
         noteDate,
         vendorId,
         withVat,
+        ...(!trackCogs && oldStock ? { oldStock: true } : {}),
         lines: lines.filter(isLineComplete).map((l) => ({
-          itemId: l.itemId || null,
+          itemId: typed ? null : l.itemId || null,
           description: l.description.trim(),
           rate: parseFloat(l.rate) || 0,
           quantity: parseFloat(l.quantity) || 0,
@@ -241,12 +261,29 @@ export function PurchaseReturnForm({
 
       <section className="rounded-lg border border-gray-200 bg-white p-4">
         <h2 className="mb-3 text-sm font-semibold text-gray-900">Returned Items</h2>
+        {!trackCogs && hasOldStock && (
+          <label className="mb-3 flex items-start gap-2 text-[13px] text-ink">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={oldStock}
+              onChange={(e) => {
+                setOldStock(e.target.checked);
+                setLines(Array.from({ length: MIN_LINES }, emptyLine));
+              }}
+            />
+            <span>
+              Old stock items: these goods were bought while Track COGS was on and are held in stock
+              <span className="block text-xs text-ink-2">Pick the items. They leave stock and come off Inventory.</span>
+            </span>
+          </label>
+        )}
 
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="text-center text-xs text-ink-2 [&_th]:whitespace-nowrap [&_th]:border-b [&_th]:border-line [&_th]:bg-app">
               <tr>
-                <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Item</th>
+                <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">{typed ? "Description" : "Item"}</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Rate</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Qty</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Gross</th>
@@ -264,6 +301,9 @@ export function PurchaseReturnForm({
                 return (
                   <tr key={i} className="border-b border-line transition-colors hover:bg-hover">
                     <td className="px-1 py-1 text-center">
+                      {typed ? (
+                        <LineDescription value={line.description} suggestions={suggestions} lineNumber={i + 1} onChange={(text, match) => typeDescription(i, text, match)} />
+                      ) : (
                       <ItemSelect
                         value={line.itemId}
                         options={items}
@@ -276,6 +316,7 @@ export function PurchaseReturnForm({
                         }}
                         className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-48"
                       />
+                      )}
                     </td>
                     <td className="px-1 py-1 text-center">
                       <AmountInput bare
@@ -350,7 +391,7 @@ export function PurchaseReturnForm({
         </div>
 
         <button type="button" onClick={handleAddLine} className="mt-2 text-sm text-gray-600 hover:text-gray-900">
-          + Add Item
+          {typed ? "+ Add line" : "+ Add Item"}
         </button>
       </section>
 
@@ -393,7 +434,7 @@ export function PurchaseReturnForm({
           </div>
         </section>
         <p className="max-w-md self-end text-xs text-gray-500">
-          Posts to the Chart of Accounts: the supplier&apos;s payable account (debit), Inventory 1200 and Tax Receivable 1300 (credit). Stock is reduced.
+          Posts to the Chart of Accounts: the supplier&apos;s payable account (debit), {typed ? "Purchases" : "Inventory 1200"} and Tax Receivable 1300 (credit).{typed ? "" : " Stock is reduced."}
         </p>
       </div>
 

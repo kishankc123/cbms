@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { getPurchaseInvoiceForEdit, type PurchaseInvoiceEditData } from "./actions";
 import { PurchaseInvoiceForm } from "./purchase-invoice-form";
+import { isItemPurchase } from "@/lib/inventory/record-method";
 
 type Vendor = { id: string; name: string };
 type Item = { id: string; name: string; purchasePrice: string };
@@ -12,6 +13,7 @@ export function EditPurchaseInvoiceModal({
   billId,
   vendors,
   items,
+  suggestions,
   cashBankAccounts,
   vatRate,
   onClose,
@@ -19,6 +21,7 @@ export function EditPurchaseInvoiceModal({
   billId: string;
   vendors: Vendor[];
   items: Item[];
+  suggestions: Item[];
   cashBankAccounts: CashBankGroup[];
   vatRate: number;
   onClose: () => void;
@@ -59,6 +62,9 @@ export function EditPurchaseInvoiceModal({
           <PurchaseInvoiceForm
             vendors={vendors}
             items={items}
+            // The bill is edited the way it was saved, whatever Track COGS says now.
+            typed={!isItemPurchase(data)}
+            suggestions={suggestions}
             cashBankAccounts={cashBankAccounts}
             vatRate={vatRate}
             initial={{

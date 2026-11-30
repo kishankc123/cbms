@@ -50,10 +50,18 @@ describe("Overview performance from the ledger", () => {
     await setting({ overviewStockLossesInCogs: false });
   });
 
-  it("an organization that keeps no stock has no cost of goods sold card, and what was posted there counts as an expense so profit stays right", async () => {
+  it("with Track COGS off, older cost of goods sold counts as an expense, once, and purchase bills are shown as Purchases", async () => {
     await setting({ trackInventory: false });
-    const p = await load();
-    expect(p.showCogs).toBe(false);
-    expect(p.current).toMatchObject({ cogs: 0, expenses: 550, net: 450 });
+    const before = await load();
+    expect(before.showCogs).toBe(false);
+    expect(before.showPurchases).toBe(true);
+    expect(before.current).toMatchObject({ cogs: 0, expenses: 550, net: 450 });
+
+    const bill = (debit: string, credit: string, amount: number, sourceType: "purchase" | "purchase_return") =>
+      postJournalEntry({ tenantId: org.tenantId, entryDate: "2026-03-22", sourceType, createdBy: org.userId, lines: [{ accountId: id[debit], debitAmount: amount }, { accountId: id[credit], creditAmount: amount }] });
+    await bill("5300.01", "1000", 200, "purchase"); // a bill booked to an expense account
+    await bill("1000", "5300.01", 50, "purchase_return"); // part of it sent back
+    await bill("1200", "1000", 70, "purchase"); // value put into Inventory is not a cost
+    expect((await load()).current).toMatchObject({ cogs: 150, expenses: 550, net: 300 });
   });
 });

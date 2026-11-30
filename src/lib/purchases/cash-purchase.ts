@@ -125,7 +125,8 @@ export async function createCashPurchaseCore(
   input: CashPurchaseInput,
   // `pending`: a stockable purchase recorded by amount, its items still to be added: it is a credit-type bill with no lines, flagged so the items can
   // be added later. The caller supplies the waiting account as the line's category.
-  opts: { importId?: string; takenNumbers?: Set<string>; pending?: boolean } = {}
+  // `stockable`: entered by amount under Stockable purchase, so it is listed there.
+  opts: { importId?: string; takenNumbers?: Set<string>; pending?: boolean; stockable?: boolean } = {}
 ): Promise<{ billId: string; billNumber: string }> {
   const { tenantId, userId } = ctx;
   if (!input.billDate) throw new Error("Bill date is required");
@@ -161,7 +162,7 @@ export async function createCashPurchaseCore(
       subtotal: prepared.subtotal.toFixed(2),
       taxAmount: prepared.tax.toFixed(2),
       total: prepared.total.toFixed(2),
-      purchaseType: opts.pending ? "credit" : "cash",
+      purchaseType: opts.pending || opts.stockable ? "credit" : "cash",
       detailsPending: Boolean(opts.pending),
       status: prepared.status,
       amountPaid: prepared.paid.toFixed(2),
@@ -177,7 +178,7 @@ export async function createCashPurchaseCore(
       sourceType: "purchase",
       sourceId: bill.id,
       referenceNumber: billNumber,
-      memo: opts.pending ? `Stockable purchase ${billNumber} (item details to come)` : `Consumable purchase ${billNumber}`,
+      memo: opts.pending ? `Stockable purchase ${billNumber} (item details to come)` : `${opts.stockable ? "Stockable" : "Consumable"} purchase ${billNumber}`,
       createdBy: userId,
       lines: cashPurchaseEntryLines(prepared.computed, prepared.tax, taxReceivableId, billNumber, input.payments, payable),
     });

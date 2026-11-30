@@ -3,7 +3,8 @@ import { purchaseBills, type PurchaseLineItem } from "@/db/schema";
 import { postJournalEntry, type PostLineInput } from "@/lib/ledger/post";
 import { findControlAccount } from "@/lib/ledger/control-accounts";
 import { getOrCreateSupplierPayableAccountId } from "@/lib/ledger/subledger-accounts";
-import { allocateProportional, assertInventoryDate, assertItemsUsable, assertTrackingOn, moveStock, unwindStock } from "@/lib/inventory/stock";
+import { allocateProportional, assertInventoryDate, assertItemsUsable, getTrackInventory, moveStock, unwindStock } from "@/lib/inventory/stock";
+import { getOrCreatePurchasesAccount, getPurchaseCategories } from "@/lib/ledger/purchases-accounts";
 import { recalculateAfter } from "@/lib/inventory/recalc";
 import { assertPeriodOpen } from "@/lib/compliance/period-lock";
 import { assertSettlementAccounts, assertSupplierOwned } from "@/lib/ledger/account-guards";
@@ -15,7 +16,7 @@ import { invoiceRequirements } from "@/lib/purchases/invoice-requirements";
 import { lineVatRate } from "@/lib/purchases/vat-lines";
 import type { CashBillType } from "@/lib/purchases/cash-purchase";
 
-// A stockable purchase invoice: one bill with item lines. The writing lives here so the single invoice form and the item import both
+// A stockable purchase invoice: one bill with item lines (or, with Track COGS off, typed lines). The writing lives here so the single invoice form and the item import both
 // post the same way. Plain helpers, not server actions: the actions check the permission first.
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -65,23 +66,55 @@ export async function computeInvoiceTotals(tenantId: string, lines: PurchaseLine
   return { validLines, computed, subtotal, taxAmount, total };
 }
 
-// Stockable purchases post to Inventory (an asset), not straight to an
-// expense account — the goods are being stocked, not consumed.
+/**
+ * Typed lines of a stockable purchase (Track COGS off): no item is named, and each is booked to the Purchases account or the sub-account it already
+ * carries. Gives the lines ready to save.
+ */
+export async function typedPurchaseLines(tenantId: string, lines: PurchaseLineItem[]): Promise<PurchaseLineItem[]> {
+  if (lines.some((l) => l.itemId)) throw new Error("The lines of this purchase are typed as text, not picked as stock items. Turn on Track COGS in Settings > General to link items.");
+  const root = await getOrCreatePurchasesAccount(tenantId);
+  const allowed = new Set((await getPurchaseCategories(tenantId)).map((c) => c.id));
+  return lines.map((l) => {
+    const categoryId = l.categoryId || root.id;
+    if (!allowed.has(categoryId)) throw new Error("Choose a valid purchase category");
+    return { ...l, itemId: null, categoryId };
+  });
+}
+
+/**
+ * Where a stockable purchase's value goes: Inventory for item lines (the goods are being stocked, not consumed); for typed lines, the Purchases account
+ * of each. Without a VAT registration the VAT is part of the cost, not a claim.
+ */
+export async function purchaseDebits(
+  tenantId: string,
+  typed: boolean,
+  lines: PurchaseLineItem[],
+  computed: { taxable: number; vat: number }[],
+  subtotal: number,
+  taxAmount: number,
+  claimable: boolean
+): Promise<{ accountId: string; amount: number }[]> {
+  if (!typed) {
+    const inventory = await findControlAccount(tenantId, ["1200"], "Inventory");
+    if (!inventory) throw new Error("No Inventory account found — add one to the Chart of Accounts first");
+    return [{ accountId: inventory.id, amount: claimable ? subtotal : round2(subtotal + taxAmount) }];
+  }
+  const byAccount = new Map<string, number>();
+  lines.forEach((l, i) => byAccount.set(l.categoryId as string, round2((byAccount.get(l.categoryId as string) ?? 0) + computed[i].taxable + (claimable ? 0 : computed[i].vat))));
+  return [...byAccount].map(([accountId, amount]) => ({ accountId, amount }));
+}
+
 export async function buildInvoiceJournalLines(
   tenantId: string,
   vendorId: string | null,
   invoiceLabel: string,
-  subtotal: number,
+  debits: { accountId: string; amount: number }[],
   taxAmount: number,
   remaining: number,
   payments: PurchaseInvoicePayment[],
   claimable: boolean
 ): Promise<PostLineInput[]> {
-  const inventory = await findControlAccount(tenantId, ["1200"], "Inventory");
-  if (!inventory) throw new Error("No Inventory account found — add one to the Chart of Accounts first");
-
-  // Without a VAT registration the VAT is part of the cost of the goods, not a claim.
-  const lines: PostLineInput[] = [{ accountId: inventory.id, debitAmount: claimable ? subtotal : round2(subtotal + taxAmount), description: `Invoice ${invoiceLabel}` }];
+  const lines: PostLineInput[] = debits.map((d) => ({ accountId: d.accountId, debitAmount: d.amount, description: `Invoice ${invoiceLabel}` }));
 
   if (taxAmount > 0 && claimable) {
     const taxReceivable = await findControlAccount(tenantId, ["1300"], "Tax Receivable");
@@ -111,15 +144,21 @@ export function inventoryValues(computed: { taxable: number; vat: number }[], su
 /** Writes one stockable purchase invoice: checks everything first, then the bill, its ledger entry, the stock and any payment. A failure part-way leaves nothing behind. */
 export async function createStockableInvoiceCore(ctx: { tenantId: string; userId: string }, input: PurchaseInvoiceInput): Promise<{ billNumber: string; billId: string }> {
   const { tenantId, userId } = ctx;
-  await assertTrackingOn(tenantId, "Purchases with items");
+  // With Track COGS off the lines are typed text: booked to Purchases, and no stock moves.
+  const typed = !(await getTrackInventory(tenantId));
 
   if (!input.invoiceDate) throw new Error("Invoice date is required");
   if (input.dueDate && input.dueDate < input.invoiceDate) throw new Error("The due date can't be before the invoice date");
 
-  const { validLines, computed, subtotal, taxAmount, total } = await computeInvoiceTotals(tenantId, input.lines, input.billType, input.invoiceDate);
-  if (validLines.length === 0) throw new Error("Add at least one item line");
-  await assertItemsUsable(tenantId, validLines, { requireItem: true });
-  await assertInventoryDate(tenantId, input.invoiceDate, validLines);
+  const entered = await computeInvoiceTotals(tenantId, input.lines, input.billType, input.invoiceDate);
+  const { computed, subtotal, taxAmount, total } = entered;
+  let { validLines } = entered;
+  if (validLines.length === 0) throw new Error("Add at least one line with a rate and quantity");
+  if (typed) validLines = await typedPurchaseLines(tenantId, validLines);
+  else {
+    await assertItemsUsable(tenantId, validLines, { requireItem: true });
+    await assertInventoryDate(tenantId, input.invoiceDate, validLines);
+  }
 
   const paid = round2(input.payments.filter((p) => p.accountId && p.amount > 0).reduce((s, p) => s + p.amount, 0));
   if (paid > total + 0.004) throw new Error("Recorded payment exceeds the invoice total");
@@ -142,7 +181,8 @@ export async function createStockableInvoiceCore(ctx: { tenantId: string; userId
 
   const claimable = await inputVatClaimable(tenantId);
   const stockValues = inventoryValues(computed, subtotal, taxAmount, claimable);
-  const journalLines = await buildInvoiceJournalLines(tenantId, vendorId, invoiceNumber, subtotal, taxAmount, remaining, input.payments, claimable);
+  const debits = await purchaseDebits(tenantId, typed, validLines, computed, subtotal, taxAmount, claimable);
+  const journalLines = await buildInvoiceJournalLines(tenantId, vendorId, invoiceNumber, debits, taxAmount, remaining, input.payments, claimable);
 
   const [bill] = await db
     .insert(purchaseBills)

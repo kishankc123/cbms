@@ -12,6 +12,7 @@ import { nextFreeInvoiceNumber } from "@/lib/sales/invoice-numbering";
 import { SalesEntryTabs } from "./sales-entry-tabs";
 import { InvoicesTable } from "./invoices-table";
 import { SalesViewTabs } from "./sales-view-tabs";
+import { getTrackInventory } from "@/lib/inventory/stock";
 
 export default async function SalesPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
   const denied = await guardView("sales");
@@ -31,6 +32,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
     ]);
 
   const vatRate = await salesVatRate(session.tenantId);
+  const trackCogs = await getTrackInventory(session.tenantId);
   const customerById = Object.fromEntries(customerList.map((c) => [c.id, c]));
   const paymentModes = await paymentModesByInvoice(session.tenantId, invoiceList.map((i) => i.id));
 
@@ -53,6 +55,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
             draftScope={`${session.tenantId}:${session.userId}`}
             customers={customerList}
             items={itemList}
+            trackCogs={trackCogs}
             vatRate={vatRate}
             cashBankAccounts={cashBankAccounts}
             customerBalances={customerBalances}
@@ -72,6 +75,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
             customerById={customerById}
             customers={customerList}
             items={itemList}
+            trackCogs={trackCogs}
             cashBankAccounts={cashBankAccounts}
             customerBalances={customerBalances}
             vatRate={vatRate}

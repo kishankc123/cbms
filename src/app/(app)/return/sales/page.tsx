@@ -6,6 +6,7 @@ import { requireTenantSession } from "@/lib/session";
 import { PageHeader } from "@/components/ui/page-header";
 import { salesVatRate } from "@/lib/sales/vat";
 import { SalesReturnTabs } from "./sales-return-tabs";
+import { getTrackInventory, hasStockRecords } from "@/lib/inventory/stock";
 
 export default async function SalesReturnPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
   const denied = await guardView("sales");
@@ -13,17 +14,19 @@ export default async function SalesReturnPage({ searchParams }: { searchParams: 
   const session = await requireTenantSession();
   const { view } = await searchParams;
 
-  const [customerList, itemList, noteList, vatRate] = await Promise.all([
+  const [customerList, itemList, noteList, vatRate, trackCogs, hasOldStock] = await Promise.all([
     db.select().from(customers).where(eq(customers.tenantId, session.tenantId)).orderBy(asc(customers.name)),
     db.select().from(items).where(and(eq(items.tenantId, session.tenantId), eq(items.isActive, true))).orderBy(asc(items.name)),
     db.select().from(salesReturns).where(eq(salesReturns.tenantId, session.tenantId)).orderBy(desc(salesReturns.noteDate), desc(salesReturns.createdAt)),
     salesVatRate(session.tenantId),
+    getTrackInventory(session.tenantId),
+    hasStockRecords(session.tenantId),
   ]);
 
   return (
     <div>
       <PageHeader title="Sales return" description="Debit notes for goods returned or sales corrected." />
-      <SalesReturnTabs customers={customerList} items={itemList} vatRate={vatRate} noteList={noteList} initialTab={view === "new" ? "new" : "notes"} />
+      <SalesReturnTabs customers={customerList} items={itemList} trackCogs={trackCogs} hasOldStock={hasOldStock} vatRate={vatRate} noteList={noteList} initialTab={view === "new" ? "new" : "notes"} />
     </div>
   );
 }

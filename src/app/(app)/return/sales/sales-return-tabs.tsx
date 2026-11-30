@@ -18,12 +18,16 @@ type TabId = (typeof TABS)[number]["id"];
 export function SalesReturnTabs({
   customers,
   items,
+  trackCogs,
+  hasOldStock,
   vatRate,
   noteList,
   initialTab,
 }: {
   customers: Customer[];
   items: Item[];
+  trackCogs: boolean;
+  hasOldStock: boolean;
   vatRate: number;
   noteList: Note[];
   initialTab: TabId;
@@ -55,7 +59,7 @@ export function SalesReturnTabs({
       </div>
 
       {tab === "notes" && <SalesReturnsTable noteList={noteList} customerById={customerById} />}
-      {tab === "new" && <SalesReturnForm customers={customers} items={items} vatRate={vatRate} onDirtyChange={setDirty} />}
+      {tab === "new" && <SalesReturnForm customers={customers} items={items} trackCogs={trackCogs} hasOldStock={hasOldStock} vatRate={vatRate} onDirtyChange={setDirty} />}
 
       {pendingTab && (
         <ConfirmDialog

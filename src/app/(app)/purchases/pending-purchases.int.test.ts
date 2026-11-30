@@ -105,6 +105,6 @@ describe("purchases recorded by amount, items added later", () => {
 
   it("is refused when the organization keeps no stock", async () => {
     await db.insert(inventorySettings).values({ tenantId: org.tenantId, trackInventory: false }).onConflictDoUpdate({ target: inventorySettings.tenantId, set: { trackInventory: false } });
-    await expect(recordPendingPurchases({ rows: [row({ billNumber: "X-1", payments: [{ accountId: cash, amount: 1000 }] })] })).rejects.toThrow(/need inventory tracking/);
+    await expect(recordPendingPurchases({ rows: [row({ billNumber: "X-1", payments: [{ accountId: cash, amount: 1000 }] })] })).rejects.toThrow(/need Track COGS/);
   });
 });

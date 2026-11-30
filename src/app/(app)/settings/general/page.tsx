@@ -48,7 +48,7 @@ export default async function GeneralSettingsPage() {
         </form>
       </SettingsSection>
 
-      <SettingsSection title="Inventory">
+      <SettingsSection title="Inventory and cost of goods sold">
         <TrackInventorySetting track={inventory.trackInventory} canEdit={canEdit} stockLosses={inventory.overviewStockLossesInCogs} />
       </SettingsSection>
 

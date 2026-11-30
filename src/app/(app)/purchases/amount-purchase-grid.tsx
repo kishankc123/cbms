@@ -36,9 +36,9 @@ const small = "!px-2 !py-1 text-[13px]";
 
 const touched = (r: Row) => Boolean(parseFloat(r.amount) > 0 || parseFloat(r.nonTaxable) > 0 || r.vendorId || r.billNumber.trim() || r.description.trim() || r.payments.length > 0);
 
-// Many purchase bills at once, one per row, by their amount. It is for organizations that do not keep stock: there are no items to pick, and
-// each bill is booked to the Purchases account (or one of its sub-accounts). Everything else (VAT, the supplier's balance, payments) is as on any bill.
-export function AmountPurchaseGrid({ vendors: vendorsProp, categories, cashBankAccounts, vendorBalances, vatRate, pending = false, onDirtyChange }: { vendors: Vendor[]; categories: Account[]; cashBankAccounts: CashBankGroup[]; vendorBalances: Record<string, number>; vatRate: number; /** An organization that keeps stock: the purchases are stockable ones whose items are added later, so there is no category to choose. */ pending?: boolean; onDirtyChange?: (dirty: boolean) => void }) {
+// Many stockable purchase bills at once, one per row, by their amount. With Track COGS on their items are added later. With it off there is nothing to
+// add: each bill is booked to the Purchases account (or one of its sub-accounts). Everything else (VAT, the supplier's balance, payments) is as on any bill.
+export function AmountPurchaseGrid({ vendors: vendorsProp, categories, cashBankAccounts, vendorBalances, vatRate, pending = false, onDirtyChange }: { vendors: Vendor[]; categories: Account[]; cashBankAccounts: CashBankGroup[]; vendorBalances: Record<string, number>; vatRate: number; /** Track COGS is on: the items are added later, so there is no category to choose. */ pending?: boolean; onDirtyChange?: (dirty: boolean) => void }) {
   const router = useRouter();
   const toast = useToast();
   const { report, dialog } = useProblem();

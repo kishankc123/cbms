@@ -3,15 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { can, requireTenantSession } from "@/lib/session";
 import { getCashBankAccounts } from "@/lib/ledger/cash-bank-accounts";
-import { assertTrackingOn } from "@/lib/inventory/stock";
 import { buildItemTemplate, importItemBills, reviewItemFile, type ItemChunkResult, type ItemImportReview, type ItemImportSettings } from "@/lib/purchases/import/item-service";
 
-// Importing stockable purchases with their items: every step needs permission to create purchases. The work is in lib/purchases/import/item-service.ts.
+// Importing stockable purchases, one row per line: every step needs permission to create purchases. The work is in lib/purchases/import/item-service.ts.
 
 async function guard() {
   const session = await requireTenantSession();
   if (!can(session, "purchases", "create")) throw new Error("Not permitted");
-  await assertTrackingOn(session.tenantId, "Purchases with items");
   return session;
 }
 

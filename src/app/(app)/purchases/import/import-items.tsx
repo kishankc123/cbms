@@ -120,9 +120,9 @@ export function ImportItems() {
         <div className="flex items-center gap-3 rounded-lg border border-dashed border-line-strong bg-surface-2 p-3.5">
           <FileSpreadsheet size={22} className={file ? "text-[var(--success-text)]" : "text-ink-3"} aria-hidden />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[13px] font-medium text-ink">{file ? file.name : "Purchases with their items"}</p>
+            <p className="truncate text-[13px] font-medium text-ink">{file ? file.name : "Purchase bills, line by line"}</p>
             <p className="text-xs text-ink-2">
-              One row for each item bought; rows with the same supplier and invoice number are one bill.{" "}
+              One row for each line of a bill; rows with the same supplier and invoice number are one bill.{" "}
               <button type="button" onClick={template} className="text-accent hover:underline">
                 Download the template
               </button>
