@@ -29,6 +29,7 @@ const REPORT_MODULE: Record<string, string> = {
   "salary-payable": "payroll",
   "sales-by-customer": "sales",
   "sales-by-item": "sales",
+  "sales-by-mode": "sales",
   "sales-summary": "sales",
   "slow-moving-stock": "inventory",
   "stock-summary": "inventory",

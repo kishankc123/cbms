@@ -40,6 +40,7 @@ export const REPORT_CATALOG: ReportCategory[] = [
     name: "Sales & Receivables",
     reports: [
       { title: "Sales Summary", href: "/reports/sales-summary", built: true },
+      { title: "Sales by Payment Mode", href: "/reports/sales-by-mode", built: true, note: "How the period's sales were paid: each mode, adjustments, returns and what is unpaid" },
       { title: "Sales by Customer", href: "/reports/sales-by-customer", built: true },
       { title: "Sales by Item/Service", href: "/reports/sales-by-item", built: true },
       { title: "Receivable Ageing", href: "/reports/receivable-ageing", built: true },
