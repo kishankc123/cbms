@@ -97,12 +97,15 @@ export function attributeCustomer(invoices: SettledInvoice[], credits: LedgerCre
   }
 
   const out = new Map<string, Part[]>();
+  let first = 0; // sources before this one are used up
   for (const inv of ordered) {
     const paid = Math.max(Math.min(cents(inv.paid), cents(inv.total)), 0);
     const { parts, total: ownTotal } = kept.get(inv.id)!;
 
     let need = paid - ownTotal;
-    for (const s of sources) {
+    while (first < sources.length && sources[first].left <= 0) first++;
+    for (let at = first; at < sources.length; at++) {
+      const s = sources[at];
       if (need <= 0) break;
       const take = Math.min(s.left, need);
       if (take <= 0) continue;
@@ -178,6 +181,26 @@ export function groupByPeriod(invoices: ReportInvoice[], grain: Grain, calendar:
     return first === last ? formatDate(first, calendar, "long") : `${formatDate(first, calendar, "short")} – ${formatDate(last, calendar, "long")}`;
   };
   return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, g]) => ({ key, label: label(g.start, key), invoices: g.invoices }));
+}
+
+export const OTHER_MODES = "Other modes";
+const PANEL_MODES = 5;
+
+export type PanelRow = { label: string; kind: "money" | "adjusted" | "returned" | "unknown" | "unpaid"; amount: number };
+
+/** The dashboard panel's rows, from the same figures as the report: the five biggest modes with the rest as one, then what wasn't new money. Unpaid always shows. */
+export function panelRows(total: Figures): PanelRow[] {
+  const columns = modeColumns(total);
+  const biggest = new Set([...columns].sort((a, b) => total.modes[b] - total.modes[a]).slice(0, PANEL_MODES));
+  const rest = columns.filter((m) => !biggest.has(m)).reduce((s, m) => s + cents(total.modes[m]), 0) / 100;
+  const rows: PanelRow[] = columns.filter((m) => biggest.has(m)).map((m) => ({ label: m, kind: "money", amount: total.modes[m] }));
+  if (rest > 0) rows.push({ label: OTHER_MODES, kind: "money", amount: rest });
+  const also: PanelRow[] = [
+    { label: "Advance or adjusted", kind: "adjusted", amount: total.adjusted },
+    { label: "Returned", kind: "returned", amount: total.returned },
+    { label: "How paid not recorded", kind: "unknown", amount: total.unknown },
+  ];
+  return [...rows, ...also.filter((r) => r.amount > 0.004), { label: "Unpaid", kind: "unpaid", amount: total.unpaid }];
 }
 
 /** Which figure of the table was picked, to list the invoices behind it. */

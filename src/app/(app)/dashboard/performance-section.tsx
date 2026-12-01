@@ -59,7 +59,7 @@ const margin = (part: number, revenue: number) => (Math.abs(revenue) < 0.005 ? n
  * Revenue, cost of goods sold (or total purchases with Track COGS off), expenses and profit for the chosen period: each with the period before, the
  * same period a year ago and a plain expectation for the next three months, then the last twelve months at a glance.
  */
-export function PerformanceSection({ perf, qs }: { perf: Performance; qs: string }) {
+export function PerformanceSection({ perf, qs, afterCards }: { perf: Performance; qs: string; /** Shown between the figure cards and the chart. */ afterCards?: React.ReactNode }) {
   const href = `/reports/profit-and-loss?${qs}`;
   const next = perf.nextMonths.length > 0 ? `${perf.nextMonths[0].label} to ${perf.nextMonths[perf.nextMonths.length - 1].label}` : "";
   const c: Totals = perf.current;
@@ -109,6 +109,8 @@ export function PerformanceSection({ perf, qs }: { perf: Performance; qs: string
           <ExpectationLine projection={perf.projection.net} months={next} />
         </Card>
       </div>
+
+      {afterCards}
 
       <section>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

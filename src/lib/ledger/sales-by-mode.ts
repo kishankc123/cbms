@@ -6,6 +6,16 @@ import { attributeCustomer, NO_MODE, type LedgerCredit, type LedgerDebit, type P
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+// A query takes only so many values at once (about 65,000), so a long list of ids is looked up in parts.
+const CHUNK = 5000;
+const chunked = <T,>(list: T[]) => Array.from({ length: Math.ceil(list.length / CHUNK) }, (_, i) => list.slice(i * CHUNK, (i + 1) * CHUNK));
+/** Adds to the list kept under a key, without copying it each time: one customer can have thousands of invoices. */
+const addTo = <T,>(map: Map<string, T[]>, key: string, value: T) => {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+};
+
 const CREDIT_LABEL: Record<string, string> = {
   advance_application: "Advance applied",
   opening_balance: "Opening balance in their favour",
@@ -83,12 +93,12 @@ export async function salesByMode(tenantId: string, from: string, to: string, cu
   // A payment's own entry is found by the payment's pointer to it; a later change to the payment carries the payment as its source.
   const entryIds = [...new Set(ledger.map((l) => l.entryId))];
   const sourceIds = [...new Set(ledger.map((l) => l.sourceId).filter((x): x is string => Boolean(x)))];
-  const paymentRows = entryIds.length
-    ? await db
-        .select({ id: payments.id, entryId: payments.journalEntryId, type: payments.paymentType, date: payments.paymentDate, mode: payments.paymentModeName, accountId: payments.accountId })
-        .from(payments)
-        .where(and(eq(payments.tenantId, tenantId), or(inArray(payments.journalEntryId, entryIds), sourceIds.length ? inArray(payments.id, sourceIds) : undefined)))
-    : [];
+  const findPayments = (column: typeof payments.journalEntryId | typeof payments.id, ids: string[]) =>
+    db
+      .select({ id: payments.id, entryId: payments.journalEntryId, type: payments.paymentType, date: payments.paymentDate, mode: payments.paymentModeName, accountId: payments.accountId })
+      .from(payments)
+      .where(and(eq(payments.tenantId, tenantId), inArray(column, ids)));
+  const paymentRows = (await Promise.all([...chunked(entryIds).map((ids) => findPayments(payments.journalEntryId, ids)), ...chunked(sourceIds).map((ids) => findPayments(payments.id, ids))])).flat();
   const paymentByEntry = new Map(paymentRows.filter((p) => p.entryId).map((p) => [p.entryId!, p]));
   const paymentById = new Map(paymentRows.map((p) => [p.id, p]));
 
@@ -101,14 +111,13 @@ export async function salesByMode(tenantId: string, from: string, to: string, cu
 
   const own = new Map<string, Part[]>();
   const ownAllocated = new Map<string, number>();
-  const push = (id: string, part: Part) => own.set(id, [...(own.get(id) ?? []), part]);
-  for (const l of receiptLines) if (!customerOfAccount.has(l.accountId)) push(l.invoiceId, { ...how(l.accountId, l.mode), amount: Number(l.amount), date: l.date, atSale: true });
+  for (const l of receiptLines) if (!customerOfAccount.has(l.accountId)) addTo(own, l.invoiceId, { ...how(l.accountId, l.mode), amount: Number(l.amount), date: l.date, atSale: true });
   // An earlier version allocated later payments to invoices: those stay with them, and are not also counted on the ledger.
   const allocatedByPayment = new Map<string, number>();
   for (const a of allocations) {
     ownAllocated.set(a.invoiceId, round2((ownAllocated.get(a.invoiceId) ?? 0) + Number(a.amount)));
     if (a.origin === "embedded") continue;
-    push(a.invoiceId, { ...how(a.accountId, a.mode), amount: Number(a.amount), date: a.date, atSale: false });
+    addTo(own, a.invoiceId, { ...how(a.accountId, a.mode), amount: Number(a.amount), date: a.date, atSale: false });
     allocatedByPayment.set(a.paymentId, round2((allocatedByPayment.get(a.paymentId) ?? 0) + Number(a.amount)));
   }
 
@@ -131,15 +140,15 @@ export async function salesByMode(tenantId: string, from: string, to: string, cu
     const amount = round2(g.net - (g.paymentId ? (allocatedByPayment.get(g.paymentId) ?? 0) : 0));
     if (amount > 0.004) {
       const what = g.sourceType === "sales_return" ? { kind: "returned" as const, label: "Sales return" } : payment ? how(payment.accountId, payment.mode) : { kind: "adjusted" as const, label: CREDIT_LABEL[g.sourceType] ?? "Other entry" };
-      credits.set(g.customerId, [...(credits.get(g.customerId) ?? []), { date: g.date, order: g.order, amount, ...what }]);
+      addTo(credits, g.customerId, { date: g.date, order: g.order, amount, ...what });
     } else if (g.net < -0.004) {
-      debits.set(g.customerId, [...(debits.get(g.customerId) ?? []), { date: g.date, order: g.order, amount: -g.net, refund: payment?.type === "customer_refund" }]);
+      addTo(debits, g.customerId, { date: g.date, order: g.order, amount: -g.net, refund: payment?.type === "customer_refund" });
     }
   }
 
   const byCustomer = new Map<string, SettledInvoice[]>();
   for (const r of all) {
-    byCustomer.set(r.customerId, [...(byCustomer.get(r.customerId) ?? []), { id: r.id, number: r.number, date: r.date, total: Number(r.total), paid: Number(r.paid), ownAllocated: ownAllocated.get(r.id) ?? 0, own: own.get(r.id) ?? [] }]);
+    addTo(byCustomer, r.customerId, { id: r.id, number: r.number, date: r.date, total: Number(r.total), paid: Number(r.paid), ownAllocated: ownAllocated.get(r.id) ?? 0, own: own.get(r.id) ?? [] });
   }
   const parts = new Map<string, Part[]>();
   for (const [id, list] of byCustomer) for (const [invoiceId, p] of attributeCustomer(list, credits.get(id) ?? [], debits.get(id) ?? [])) parts.set(invoiceId, p);

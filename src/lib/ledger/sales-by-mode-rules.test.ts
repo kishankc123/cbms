@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addUp, amountIn, attributeCustomer, groupByPeriod, modeColumns, NO_MODE, OTHER_CREDIT, UNMATCHED, unpaidOf, type LedgerCredit, type Part, type ReportInvoice, type SettledInvoice } from "./sales-by-mode-rules";
+import { addUp, amountIn, attributeCustomer, groupByPeriod, modeColumns, NO_MODE, OTHER_MODES, panelRows, OTHER_CREDIT, UNMATCHED, unpaidOf, type LedgerCredit, type Part, type ReportInvoice, type SettledInvoice } from "./sales-by-mode-rules";
 
 const inv = (id: string, date: string, total: number, paid: number, own: Part[] = []): SettledInvoice => ({ id, number: id, date, total, paid, ownAllocated: own.reduce((s, p) => s + p.amount, 0), own });
 const atSale = (label: string, amount: number, date: string): Part => ({ kind: "money", label, amount, date, atSale: true });
@@ -106,6 +106,17 @@ describe("the report's figures", () => {
 
   it("orders the mode columns by size, with no mode recorded last", () => {
     expect(modeColumns(addUp(report, "today"))).toEqual(["Cash", "Fonepay", NO_MODE]);
+  });
+
+  it("makes the dashboard panel's rows: modes, then adjustments and returns, then unpaid", () => {
+    expect(panelRows(addUp(report, "today")).map((r) => [r.label, r.amount])).toEqual([["Cash", 60], ["Fonepay", 15], [NO_MODE, 120], ["Advance or adjusted", 30], ["Returned", 10], ["Unpaid", 65]]);
+  });
+
+  it("shows the five biggest modes with the rest as one, leaves out empty extra rows and always shows unpaid", () => {
+    const modes = { a: 70, b: 60, c: 50, d: 40, e: 30, f: 20, [NO_MODE]: 10 };
+    const rows = panelRows({ invoiced: 280, count: 1, modes, adjusted: 0, returned: 0, unknown: 0, unpaid: 0 });
+    expect(rows.map((r) => [r.label, r.amount])).toEqual([["a", 70], ["b", 60], ["c", 50], ["d", 40], ["e", 30], [OTHER_MODES, 30], ["Unpaid", 0]]);
+    expect(rows.reduce((s, r) => s + r.amount, 0)).toBe(280);
   });
 
   it("gives each invoice's amount in a column", () => {
