@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { Suspense } from "react";
+import { SalesPaidPanel, SalesPaidPlaceholder } from "./sales-paid-panel";
 import { requireTenantSession, requireUserSession, can } from "@/lib/session";
 import { validateADDate, todayIso } from "@/lib/calendar";
 import { getFiscalRange, getActiveFiscalYear, fiscalYearDefaultRange, fiscalYearDefaultAsOf } from "@/lib/fiscal";
@@ -61,7 +63,20 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     <div className="space-y-5">
       <DashboardHeader name={user.name ?? ""} activeFiscalYear={activeFiscalYear} from={from} to={to} fiscal={fiscal} />
 
-      {perf && <PerformanceSection perf={perf} qs={qs} />}
+      {perf && (
+        <PerformanceSection
+          perf={perf}
+          qs={qs}
+          afterCards={
+            can(session, "sales", "view") && (
+              // Loaded on its own, so the cards and the chart don't wait for it.
+              <Suspense key={qs} fallback={<SalesPaidPlaceholder />}>
+                <SalesPaidPanel tenantId={session.tenantId} from={from} to={to} qs={qs} />
+              </Suspense>
+            )
+          }
+        />
+      )}
 
       {attention && attention.length > 0 && (
         <section>
