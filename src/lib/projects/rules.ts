@@ -94,3 +94,36 @@ export function projectInputProblem(input: ProjectInput): string | null {
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------- splitting a cost
+
+/** One part of a cost shared between projects. A null project is the part left unassigned (company overhead). */
+export type CostSplit = { projectId: string | null; amount: number };
+
+/** Shares a total between parts in proportion to their weights, to the paisa, the leftover paisa going to the biggest remainders. Always adds up to the total. */
+export function allocateByAmount(total: number, weights: number[]): number[] {
+  const cents = Math.round(total * 100);
+  const sum = weights.reduce((s, w) => s + w, 0);
+  if (!(sum > 0)) return weights.map(() => 0);
+  const raw = weights.map((w) => (cents * w) / sum);
+  const out = raw.map(Math.floor);
+  let left = cents - out.reduce((s, c) => s + c, 0);
+  const order = raw.map((r, i) => ({ r: r - Math.floor(r), i })).sort((a, b) => b.r - a.r || a.i - b.i);
+  for (let k = 0; left > 0 && k < order.length; k++, left--) out[order[k].i]++;
+  return out.map((c) => c / 100);
+}
+
+/** What is wrong with a split of `total`, in plain words, or null when it can be saved. */
+export function splitProblem(total: number, splits: CostSplit[], what = "expense"): string | null {
+  if (splits.length < 2) return "Add at least two parts to split it, or choose one project instead.";
+  const seen = new Set<string>();
+  for (const s of splits) {
+    if (!(s.amount > 0)) return "Every part needs an amount above zero.";
+    const key = s.projectId ?? "none";
+    if (seen.has(key)) return s.projectId ? "A project can only appear once in a split." : "Only one part can be left not assigned.";
+    seen.add(key);
+  }
+  const sum = Math.round(splits.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+  if (Math.abs(sum - total) > 0.005) return `The parts add up to ${sum.toFixed(2)} but the ${what} is ${total.toFixed(2)}.`;
+  return null;
+}

@@ -47,6 +47,8 @@ export type LineItem = {
   unitPrice: number;
   discount?: number;
   taxRate: number;
+  /** A project of this line's own; blank, the line follows the invoice's project. */
+  projectId?: string | null;
 };
 
 /** One file imported through Sales > Import Sales: what it brought in, so the whole import can be reviewed or undone together. */

@@ -8,6 +8,7 @@ import { getOrCreateTdsHeadPayableAccount, payrollTdsHeadKey } from "@/lib/ledge
 import { payrollPeriodLabel } from "@/lib/payroll/period-label";
 import { getOrCreateEmployerRetirementExpense, getOrCreateRetirementPayable } from "@/lib/ledger/retirement-accounts";
 import { creditsFor, RETIREMENT_ACCOUNTS, type RetirementAccountKey, type RetirementLine } from "@/lib/payroll/retirement-pay";
+import { sharesForEmployees, splitLine, type Share } from "@/lib/projects/allocations";
 
 type Run = typeof payrollRuns.$inferSelect;
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -28,6 +29,8 @@ export async function activePayrollEntries(tenantId: string, runId: string) {
  * Retirement contributions (only for employees in a scheme): the employee's share is credited to the matching payable account, and the
  * employer's share is debited to Employer Retirement Contributions and credited to its payable account (the employer's gratuity has an account
  * of its own). One entry covers the whole run, so a run is never posted twice.
+ * With project accounting on, an employee whose time is shared between projects has the expense lines of their pay (and the employer's contribution) split by
+ * their shares, each part carrying its project; what is not allocated stays unassigned. An employee with no shares posts exactly as before.
  * Returns the entry's id. It refuses to post twice for the same run, and refuses when there is nothing to post (so a
  * run can never be finalized with no accounting behind it).
  */
@@ -56,8 +59,12 @@ export async function postPayrollAccrual(tenantId: string, run: Run, userId: str
   const payrollHead = totalTds > 0 ? await payrollTdsHeadKey(tenantId) : null;
   const tdsAccount = totalTds > 0 ? (payrollHead ? await getOrCreateTdsHeadPayableAccount(tenantId, payrollHead) : await getOrCreateSalaryTdsPayableAccount(tenantId)) : null;
 
+  const shares = await sharesForEmployees(tenantId, lines.map((l) => l.employeeId), run.periodStart);
   const postLines: PostLineInput[] = [];
   const retirementLines: RetirementLine[] = [];
+  // The employer's contribution: what is not shared between projects goes on one line, as before; an employee's own share goes with their time.
+  let employerPlain = 0;
+  const employerShared: { name: string; amount: number; shares: Share[] }[] = [];
   for (const line of lines) {
     const employee = employeeById.get(line.employeeId);
     if (!employee) continue;
@@ -70,7 +77,12 @@ export async function postPayrollAccrual(tenantId: string, run: Run, userId: str
     const advance = Number(line.advanceRecovered);
     const tds = Number(line.tdsAmount);
     if (gross <= 0) continue;
-    retirementLines.push(...(((line.retirementDetail as { lines?: RetirementLine[] } | null)?.lines ?? []) as RetirementLine[]));
+    const mine = shares.get(line.employeeId) ?? [];
+    const myRetirement = ((line.retirementDetail as { lines?: RetirementLine[] } | null)?.lines ?? []) as RetirementLine[];
+    retirementLines.push(...myRetirement);
+    const myEmployer = round2(myRetirement.reduce((sum, l) => sum + l.employer, 0));
+    if (mine.length > 0 && myEmployer > 0) employerShared.push({ name: employee.fullName, amount: myEmployer, shares: mine });
+    else employerPlain = round2(employerPlain + myEmployer);
 
     const incentives = ((line.incentivesDetail ?? []) as { headingId: string; name: string; amount: number }[]).filter((i) => i.amount > 0);
     const allowancePart = round2(Number(line.allowances) + Number(line.benefitsAmount));
@@ -78,17 +90,17 @@ export async function postPayrollAccrual(tenantId: string, run: Run, userId: str
     const basicPart = round2(gross - allowancePart - incentivePart);
     if (basicPart < 0) {
       // Figures that don't add up (should not happen): post the whole of it to Salaries rather than refuse.
-      postLines.push({ accountId: salaryExpense.id, debitAmount: gross, description: `Salary expense - ${employee.fullName}` });
+      postLines.push(...splitLine({ accountId: salaryExpense.id, debitAmount: gross, description: `Salary expense - ${employee.fullName}` }, mine));
     } else {
-      if (basicPart > 0) postLines.push({ accountId: parts.basic.id, debitAmount: basicPart, description: `Basic salary - ${employee.fullName}` });
-      if (allowancePart > 0) postLines.push({ accountId: parts.allowances.id, debitAmount: allowancePart, description: `Allowances - ${employee.fullName}` });
+      if (basicPart > 0) postLines.push(...splitLine({ accountId: parts.basic.id, debitAmount: basicPart, description: `Basic salary - ${employee.fullName}` }, mine));
+      if (allowancePart > 0) postLines.push(...splitLine({ accountId: parts.allowances.id, debitAmount: allowancePart, description: `Allowances - ${employee.fullName}` }, mine));
       for (const i of incentives) {
         let accountId = headingAccounts.get(i.headingId);
         if (!accountId) {
           accountId = (await getOrCreateIncentiveHeadingAccount(tenantId, i.headingId, i.name)).id;
           headingAccounts.set(i.headingId, accountId);
         }
-        postLines.push({ accountId, debitAmount: round2(i.amount), description: `${i.name} - ${employee.fullName}` });
+        postLines.push(...splitLine({ accountId, debitAmount: round2(i.amount), description: `${i.name} - ${employee.fullName}` }, mine));
       }
     }
     if (net > 0) postLines.push({ accountId: staffAccountId, creditAmount: net, description: `Salary payable - ${employee.fullName}` });
@@ -100,8 +112,11 @@ export async function postPayrollAccrual(tenantId: string, run: Run, userId: str
 
   // Retirement contributions: what was taken from employees, and what the employer owes on top, by account.
   const credits = creditsFor(retirementLines);
-  const employerCost = Math.round(retirementLines.reduce((sum, l) => sum + l.employer, 0) * 100) / 100;
-  if (employerCost > 0) postLines.push({ accountId: (await getOrCreateEmployerRetirementExpense(tenantId)).id, debitAmount: employerCost, description: "Employer retirement contributions" });
+  if (employerPlain > 0 || employerShared.length > 0) {
+    const expenseId = (await getOrCreateEmployerRetirementExpense(tenantId)).id;
+    if (employerPlain > 0) postLines.push({ accountId: expenseId, debitAmount: employerPlain, description: "Employer retirement contributions" });
+    for (const e of employerShared) postLines.push(...splitLine({ accountId: expenseId, debitAmount: e.amount, description: `Employer retirement contributions - ${e.name}` }, e.shares));
+  }
   for (const key of Object.keys(credits) as RetirementAccountKey[]) {
     const amount = credits[key] ?? 0;
     if (amount > 0) postLines.push({ accountId: (await getOrCreateRetirementPayable(tenantId, key)).id, creditAmount: amount, description: RETIREMENT_ACCOUNTS[key] });

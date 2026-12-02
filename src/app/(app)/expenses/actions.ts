@@ -18,6 +18,8 @@ import { isOrgAdmin } from "@/lib/roles";
 import { expenseDetail, type DocumentDetailView } from "@/lib/ledger/document-detail";
 import { assertPeriodOpen } from "@/lib/compliance/period-lock";
 import { resolveProjectTag } from "@/lib/projects/tags";
+import { applySplitToLines, loadSplits, replaceSplits, resolveSplits } from "@/lib/projects/splits";
+import { allocateByAmount, splitProblem, type CostSplit } from "@/lib/projects/rules";
 
 import { getOrCreateExpensePayableAccount, expenseSupplierAccountId } from "@/lib/ledger/expense-accounts";
 import { withPaymentNumber } from "@/lib/payment-number";
@@ -88,6 +90,7 @@ export async function getExpenseForEdit(expenseId: string): Promise<ExpenseEditD
   const detailsOnly = reconciled || laterPayments;
 
   const payments = await storedExpensePayments(session.tenantId, expense);
+  const projectSplits = await loadSplits(session.tenantId, expense.id);
 
   return {
     expenseId: expense.id,
@@ -108,6 +111,7 @@ export async function getExpenseForEdit(expenseId: string): Promise<ExpenseEditD
     otherTaxAmount: Number(expense.otherTaxAmount),
     payments,
     projectId: expense.projectId,
+    projectSplits: projectSplits.length > 0 ? projectSplits : null,
     detailsOnly,
     reconciled,
     laterPayments,
@@ -135,8 +139,20 @@ export async function updateExpense(input: UpdateExpenseInput) {
   await validateExpenseInput(session.tenantId, input, input.expenseId);
   const totals = computeExpenseTotals(input);
   assertSupplierIfUnpaid(input.vendorId, totals);
-  // Checked before anything is reversed, like the rest.
-  const projectId = await resolveProjectTag(session.tenantId, input.projectId, existing.projectId);
+  // Checked before anything is reversed, like the rest. Left out, the split an expense has stays, in the same proportions on the new amount.
+  const before = await loadSplits(session.tenantId, input.expenseId);
+  let splits: CostSplit[] | null = null;
+  if (input.projectSplits === undefined) {
+    if (before.length > 0) {
+      const parts = allocateByAmount(totals.subtotal, before.map((s) => s.amount));
+      splits = before.map((s, i) => ({ projectId: s.projectId, amount: parts[i] })).filter((s) => s.amount > 0);
+    }
+  } else if (input.projectSplits && input.projectSplits.length > 0) {
+    splits = await resolveSplits(session.tenantId, input.projectSplits, before);
+    const problem = splitProblem(totals.subtotal, splits);
+    if (problem) throw new Error(problem);
+  }
+  const projectId = splits ? null : await resolveProjectTag(session.tenantId, input.projectId, before.length > 0 ? undefined : existing.projectId);
   // Both the new date and today (the reversal's date) must be open — checked before anything is reversed, so a
   // closed period can't leave the expense half-edited.
   await assertPeriodOpen(session.tenantId, input.expenseDate);
@@ -174,8 +190,10 @@ export async function updateExpense(input: UpdateExpenseInput) {
       projectId,
     })
     .where(eq(expenses.id, input.expenseId));
+  await replaceSplits(session.tenantId, input.expenseId, splits);
 
-  const lines = await buildPostingLines(session.tenantId, existing.expenseNumber, input.categoryAccountId, totals, input.payments, payableAccountId);
+  const built = await buildPostingLines(session.tenantId, existing.expenseNumber, input.categoryAccountId, totals, input.payments, payableAccountId);
+  const lines = splits ? applySplitToLines(built, input.categoryAccountId, splits) : built;
   await postJournalEntry({
     tenantId: session.tenantId,
     entryDate: input.expenseDate,

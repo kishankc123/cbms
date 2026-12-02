@@ -14,6 +14,8 @@ import { salesInvoiceDetail, type DocumentDetailView } from "@/lib/ledger/docume
 import { requireTenantSession, can } from "@/lib/session";
 import { postJournalEntry, reverseJournalEntry, type PostLineInput } from "@/lib/ledger/post";
 import { resolveProjectTag } from "@/lib/projects/tags";
+import { effectiveProjects, groupByProject, resolveLineProjects } from "@/lib/projects/line-projects";
+import { revenueLinesByProject } from "@/lib/sales/revenue-by-project";
 import { findControlAccount } from "@/lib/ledger/control-accounts";
 import { getOrCreateCustomerReceivableAccountId } from "@/lib/ledger/subledger-accounts";
 import { assertInventoryDate, assertItemsUsable, assertStockAvailable, hasStockHistory, hasTrackedItem, moveStock, unwindStock } from "@/lib/inventory/stock";
@@ -233,6 +235,8 @@ export type SingleInvoiceEditLine = {
   rate: number;
   quantity: number;
   discount: number;
+  /** A project of this line's own; blank, it follows the invoice's. */
+  projectId?: string | null;
 };
 
 /** The revenue accounts an invoice can be booked to (lowest level only), for the pickers on the invoice forms. */
@@ -319,6 +323,7 @@ export async function getSalesInvoiceForEdit(invoiceId: string): Promise<SingleI
           rate: l.unitPrice,
           quantity: l.quantity,
           discount: l.discount ?? 0,
+          ...(l.projectId ? { projectId: l.projectId } : {}),
         }))
       : [
           {
@@ -425,11 +430,11 @@ export async function updateSingleInvoice(input: UpdateSingleInvoiceInput) {
   // line, so a Product and a Service with different accounts both land correctly in the same entry.
   // A revenue account chosen for the invoice takes every line to it.
   const revenueAccountId = input.revenueAccountId ? await assertRevenueAccount(session.tenantId, input.revenueAccountId) : null;
-  const revenueLines = revenueAccountId
-    ? [{ accountId: revenueAccountId, amount: subtotal }]
-    : await resolveRevenueLines(session.tenantId, validLines.map((l, i) => ({ itemId: l.itemId, amount: computed[i].taxable })));
   // Checked before anything is reversed, like the rest.
   const projectId = await resolveProjectTag(session.tenantId, input.projectId, existing.projectId);
+  await resolveLineProjects(session.tenantId, validLines, (existing.lineItems ?? []) as LineItem[]);
+  const lineProjects = effectiveProjects(validLines, projectId);
+  const revenueLines = await revenueLinesByProject(session.tenantId, revenueAccountId, validLines, computed.map((c) => c.taxable), lineProjects);
 
   let taxPayableId: string | null = null;
   if (taxAmount > 0) {
@@ -447,15 +452,19 @@ export async function updateSingleInvoice(input: UpdateSingleInvoiceInput) {
   );
   await deleteEmbeddedPaymentsForInvoice(session.tenantId, input.invoiceId);
   await unwindStock(session.tenantId, { date: existing.invoiceDate, sourceType: "sale", sourceId: input.invoiceId, userId: session.userId });
-  const issued =
-    stockMethod === "none"
-      ? { value: 0 }
-      : await moveStock(
-          session.tenantId,
-          { type: "sale", date: input.invoiceDate, sourceType: "sale", sourceId: input.invoiceId, userId: session.userId },
-          validLines.map((l) => ({ itemId: l.itemId, quantity: -l.quantity })),
-          { keepStock }
-        );
+  // The goods of each project's lines are taken out on their own, so each project gets its own cost of goods sold.
+  const costs = new Map<string | null, number>();
+  if (stockMethod !== "none") {
+    for (const [project, at] of groupByProject(lineProjects)) {
+      const moved = await moveStock(
+        session.tenantId,
+        { type: "sale", date: input.invoiceDate, sourceType: "sale", sourceId: input.invoiceId, userId: session.userId },
+        at.map((i) => ({ itemId: validLines[i].itemId, quantity: -validLines[i].quantity })),
+        { keepStock }
+      );
+      costs.set(project, Math.abs(moved.value));
+    }
+  }
 
   await db
     .update(salesInvoices)
@@ -471,6 +480,7 @@ export async function updateSingleInvoice(input: UpdateSingleInvoiceInput) {
         unitPrice: l.rate,
         discount: l.discount,
         taxRate: vatRate,
+        ...(l.projectId ? { projectId: l.projectId } : {}),
       })),
       grossAmount: grossAmount.toFixed(2),
       discountAmount: discountAmount.toFixed(2),
@@ -487,7 +497,7 @@ export async function updateSingleInvoice(input: UpdateSingleInvoiceInput) {
 
   const lines: PostLineInput[] = [
     { accountId: arId, debitAmount: total, description: `Invoice ${invoiceNumber}` },
-    ...revenueLines.map((r) => ({ accountId: r.accountId, creditAmount: r.amount, description: `Invoice ${invoiceNumber}` })),
+    ...revenueLines.map((r) => ({ accountId: r.accountId, creditAmount: r.amount, description: `Invoice ${invoiceNumber}`, projectId: r.projectId })),
   ];
   if (taxAmount > 0 && taxPayableId) {
     lines.push({ accountId: taxPayableId, creditAmount: taxAmount, description: `Tax on invoice ${invoiceNumber}` });
@@ -505,7 +515,7 @@ export async function updateSingleInvoice(input: UpdateSingleInvoiceInput) {
     projectId,
   });
 
-  await postCogsEntry(session.tenantId, input.invoiceDate, input.invoiceId, invoiceNumber, session.userId, Math.abs(issued.value), projectId);
+  for (const [project, cost] of costs) await postCogsEntry(session.tenantId, input.invoiceDate, input.invoiceId, invoiceNumber, session.userId, cost, project);
 
   if (paid > 0) {
     const paymentLines = input.payments.filter((p) => p.accountId && p.amount > 0);
@@ -560,6 +570,8 @@ export type SingleInvoiceLine = {
   rate: number;
   quantity: number;
   discount: number;
+  /** A project of this line's own; blank, the line follows the invoice's project. */
+  projectId?: string | null;
 };
 
 export type SingleInvoicePayment = { accountId: string; amount: number; modeId?: string | null };
@@ -630,10 +642,10 @@ export async function createSingleInvoice(input: SingleInvoiceInput) {
   // line, so a Product and a Service with different accounts both land correctly in the same entry.
   // A revenue account chosen for the invoice takes every line to it.
   const revenueAccountId = input.revenueAccountId ? await assertRevenueAccount(session.tenantId, input.revenueAccountId) : null;
-  const revenueLines = revenueAccountId
-    ? [{ accountId: revenueAccountId, amount: subtotal }]
-    : await resolveRevenueLines(session.tenantId, validLines.map((l, i) => ({ itemId: l.itemId, amount: computed[i].taxable })));
   const projectId = await resolveProjectTag(session.tenantId, input.projectId);
+  await resolveLineProjects(session.tenantId, validLines);
+  const lineProjects = effectiveProjects(validLines, projectId);
+  const revenueLines = await revenueLinesByProject(session.tenantId, revenueAccountId, validLines, computed.map((c) => c.taxable), lineProjects);
 
   let taxPayableId: string | null = null;
   if (taxAmount > 0) {
@@ -657,6 +669,7 @@ export async function createSingleInvoice(input: SingleInvoiceInput) {
         unitPrice: l.rate,
         discount: l.discount,
         taxRate: vatRate,
+        ...(l.projectId ? { projectId: l.projectId } : {}),
       })),
       grossAmount: grossAmount.toFixed(2),
       discountAmount: discountAmount.toFixed(2),
@@ -675,7 +688,7 @@ export async function createSingleInvoice(input: SingleInvoiceInput) {
   try {
     const lines: PostLineInput[] = [
       { accountId: arId, debitAmount: total, description: `Invoice ${invoiceNumber}` },
-      ...revenueLines.map((r) => ({ accountId: r.accountId, creditAmount: r.amount, description: `Invoice ${invoiceNumber}` })),
+      ...revenueLines.map((r) => ({ accountId: r.accountId, creditAmount: r.amount, description: `Invoice ${invoiceNumber}`, projectId: r.projectId })),
     ];
     if (taxAmount > 0 && taxPayableId) {
       lines.push({ accountId: taxPayableId, creditAmount: taxAmount, description: `Tax on invoice ${invoiceNumber}` });
@@ -693,14 +706,16 @@ export async function createSingleInvoice(input: SingleInvoiceInput) {
       projectId,
     });
 
-    // The goods leave stock at their average cost; that cost is the cost of goods sold.
-    const issued = await moveStock(
-      session.tenantId,
-      { type: "sale", date: input.invoiceDate, sourceType: "sale", sourceId: invoice.id, userId: session.userId },
-      validLines.map((l) => ({ itemId: l.itemId, quantity: -l.quantity }))
-    );
-    stockApplied = true;
-    await postCogsEntry(session.tenantId, input.invoiceDate, invoice.id, invoiceNumber, session.userId, Math.abs(issued.value), projectId);
+    // The goods leave stock at their average cost; that cost is the cost of goods sold. The lines of each project are taken out on their own, so each project gets its own cost.
+    for (const [project, at] of groupByProject(lineProjects)) {
+      const issued = await moveStock(
+        session.tenantId,
+        { type: "sale", date: input.invoiceDate, sourceType: "sale", sourceId: invoice.id, userId: session.userId },
+        at.map((i) => ({ itemId: validLines[i].itemId, quantity: -validLines[i].quantity }))
+      );
+      stockApplied = true;
+      await postCogsEntry(session.tenantId, input.invoiceDate, invoice.id, invoiceNumber, session.userId, Math.abs(issued.value), project);
+    }
 
     if (paid > 0) {
       const paymentLines = input.payments.filter((p) => p.accountId && p.amount > 0);

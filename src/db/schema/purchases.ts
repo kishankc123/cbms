@@ -32,6 +32,8 @@ export type PurchaseLineItem = {
   discount: number;
   // On a VAT bill: whether the line carries VAT. Missing means taxable. Only written when it is zero-rated or exempt.
   taxTreatment?: "taxable" | "zero_rated" | "exempt";
+  /** A project of this line's own; blank, the line follows the bill's project. */
+  projectId?: string | null;
 };
 
 export const vendors = pgTable("vendors", {

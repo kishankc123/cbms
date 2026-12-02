@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, lte, gte, inArray, or, like, not } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, lte, gte, inArray, or, like, not } from "drizzle-orm";
 import { getAccountByRole } from "@/lib/compliance/tax-accounts";
 import { db } from "@/db";
 import { accounts, journalEntries, journalLines, users } from "@/db/schema";
@@ -96,7 +96,8 @@ export async function trialBalance(tenantId: string, asOf: Date) {
   return { asOf, rows, totalDebit, totalCredit, isBalanced: totalDebit === totalCredit };
 }
 
-export async function profitAndLoss(tenantId: string, periodStart: Date, periodEnd: Date) {
+/** `project`: only the lines assigned to that project, or "none" for the lines assigned to no project. Left out, every line. */
+export async function profitAndLoss(tenantId: string, periodStart: Date, periodEnd: Date, opts: { project?: string | null } = {}) {
   // P&L is a period report: it nets activity between two dates, not a running balance,
   // so we compute it directly from lines within the window rather than reusing
   // accountBalancesAsOf (which is a point-in-time balance sheet-style helper).
@@ -117,7 +118,8 @@ export async function profitAndLoss(tenantId: string, periodStart: Date, periodE
       and(
         eq(journalEntries.tenantId, tenantId),
         gte(journalEntries.entryDate, toDateStr(periodStart)),
-        lte(journalEntries.entryDate, toDateStr(periodEnd))
+        lte(journalEntries.entryDate, toDateStr(periodEnd)),
+        opts.project === "none" ? isNull(journalLines.projectId) : opts.project ? eq(journalLines.projectId, opts.project) : undefined
       )
     );
 

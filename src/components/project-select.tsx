@@ -7,9 +7,9 @@ import { getProjectChoices } from "@/app/(app)/projects/actions";
 type Choice = { id: string; name: string; closed: boolean };
 
 /** The projects an entry can be assigned to (none at all when project accounting is off, or the person may not see projects). Null while they load. */
-export function useProjectChoices(currentId?: string | null): Choice[] | null {
+export function useProjectChoices(current?: string | string[] | null): Choice[] | null {
   const [choices, setChoices] = useState<Choice[] | null>(null);
-  const first = useRef(currentId ?? null);
+  const first = useRef(current ?? null);
 
   useEffect(() => {
     let live = true;

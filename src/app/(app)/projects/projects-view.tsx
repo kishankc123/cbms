@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { FolderKanban, Plus } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClass } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatStrip } from "@/components/ui/stat-strip";
@@ -30,7 +30,7 @@ const BAR_FILL: Record<PhaseTone, string> = {
   neutral: "bg-[var(--text-2)]",
 };
 
-export function ProjectsView({ projects, today, calendar, options }: { projects: Row[]; today: string; calendar: CalendarSystem; options: ProjectFormOptions | null }) {
+export function ProjectsView({ projects, today, calendar, options, stockForProjects }: { projects: Row[]; today: string; calendar: CalendarSystem; options: ProjectFormOptions | null; stockForProjects: boolean }) {
   const router = useRouter();
   const [filter, setFilter] = useState<Filter>("active");
   const [showArchived, setShowArchived] = useState(false);
@@ -54,6 +54,20 @@ export function ProjectsView({ projects, today, calendar, options }: { projects:
       <PageHeader
         title="Projects"
         description="Costs and revenue for each job. Assign an entry to a project when you record it; the books and reports stay as they are."
+        actions={
+          options && (
+            <div className="flex gap-2">
+              {stockForProjects && (
+                <Link href="/projects/stock" className={buttonClass({})}>
+                  Stock for projects
+                </Link>
+              )}
+              <Link href="/projects/assign" className={buttonClass({})}>
+                Assign entries
+              </Link>
+            </div>
+          )
+        }
         primary={
           options && (
             <Button variant="primary" icon={<Plus size={14} />} onClick={() => setCreating(true)}>

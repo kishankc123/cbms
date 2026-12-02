@@ -14,6 +14,7 @@ import { resettleParty } from "@/lib/ledger/party-settlement";
 import { assertBillNumberFree, discardBill, insertEmbeddedSupplierPayment, nextAutoBillNumber } from "@/lib/purchases/bill-records";
 import { invoiceRequirements } from "@/lib/purchases/invoice-requirements";
 import { lineVatRate } from "@/lib/purchases/vat-lines";
+import { resolveLineProjects } from "@/lib/projects/line-projects";
 import type { CashBillType } from "@/lib/purchases/cash-purchase";
 
 // A stockable purchase invoice: one bill with item lines (or, with Track COGS off, typed lines). The writing lives here so the single invoice form and the item import both
@@ -93,28 +94,35 @@ export async function purchaseDebits(
   subtotal: number,
   taxAmount: number,
   claimable: boolean
-): Promise<{ accountId: string; amount: number }[]> {
+): Promise<{ accountId: string; amount: number; projectId?: string | null }[]> {
   if (!typed) {
     const inventory = await findControlAccount(tenantId, ["1200"], "Inventory");
     if (!inventory) throw new Error("No Inventory account found — add one to the Chart of Accounts first");
     return [{ accountId: inventory.id, amount: claimable ? subtotal : round2(subtotal + taxAmount) }];
   }
-  const byAccount = new Map<string, number>();
-  lines.forEach((l, i) => byAccount.set(l.categoryId as string, round2((byAccount.get(l.categoryId as string) ?? 0) + computed[i].taxable + (claimable ? 0 : computed[i].vat))));
-  return [...byAccount].map(([accountId, amount]) => ({ accountId, amount }));
+  // A typed line may name a project: its cost is then posted to it, one debit for each account and project.
+  const byKey = new Map<string, { accountId: string; projectId: string | null; amount: number }>();
+  lines.forEach((l, i) => {
+    const projectId = l.projectId || null;
+    const key = `${l.categoryId}|${projectId ?? ""}`;
+    const have = byKey.get(key);
+    const amount = computed[i].taxable + (claimable ? 0 : computed[i].vat);
+    byKey.set(key, { accountId: l.categoryId as string, projectId, amount: round2((have?.amount ?? 0) + amount) });
+  });
+  return [...byKey.values()].map((d) => (d.projectId ? d : { accountId: d.accountId, amount: d.amount }));
 }
 
 export async function buildInvoiceJournalLines(
   tenantId: string,
   vendorId: string | null,
   invoiceLabel: string,
-  debits: { accountId: string; amount: number }[],
+  debits: { accountId: string; amount: number; projectId?: string | null }[],
   taxAmount: number,
   remaining: number,
   payments: PurchaseInvoicePayment[],
   claimable: boolean
 ): Promise<PostLineInput[]> {
-  const lines: PostLineInput[] = debits.map((d) => ({ accountId: d.accountId, debitAmount: d.amount, description: `Invoice ${invoiceLabel}` }));
+  const lines: PostLineInput[] = debits.map((d) => ({ accountId: d.accountId, debitAmount: d.amount, ...(d.projectId ? { projectId: d.projectId } : {}), description: `Invoice ${invoiceLabel}` }));
 
   if (taxAmount > 0 && claimable) {
     const taxReceivable = await findControlAccount(tenantId, ["1300"], "Tax Receivable");
@@ -154,8 +162,10 @@ export async function createStockableInvoiceCore(ctx: { tenantId: string; userId
   const { computed, subtotal, taxAmount, total } = entered;
   let { validLines } = entered;
   if (validLines.length === 0) throw new Error("Add at least one line with a rate and quantity");
-  if (typed) validLines = await typedPurchaseLines(tenantId, validLines);
-  else {
+  if (typed) {
+    validLines = await typedPurchaseLines(tenantId, validLines);
+    await resolveLineProjects(tenantId, validLines);
+  } else {
     await assertItemsUsable(tenantId, validLines, { requireItem: true });
     await assertInventoryDate(tenantId, input.invoiceDate, validLines);
   }

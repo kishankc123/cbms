@@ -1044,6 +1044,13 @@
       "when": 1796206853160,
       "tag": "0148_project_role_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 149,
+      "version": "7",
+      "when": 1796215569627,
+      "tag": "0149_project_accounting_phase_2",
+      "breakpoints": true
     }
   ]
 }

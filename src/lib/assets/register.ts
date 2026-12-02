@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { assetCategories, assetEvents, assetLocations, assets, auditLog, users, vendors } from "@/db/schema";
 import { logAuditEvent } from "@/lib/audit";
 import { validateADDate } from "@/lib/calendar";
+import { resolveProjectTag } from "@/lib/projects/tags";
 
 // Reading and editing the asset register. Everything is scoped to one organization and paginated in the database, so
 // the list stays quick however many assets there are; the summary is a single aggregate query.
@@ -120,6 +121,8 @@ export type UpdateAssetInput = {
   description: string;
   categoryId: string;
   locationId: string | null;
+  /** The project this asset's depreciation is a cost of. Left out: unchanged. Empty: none. */
+  projectId?: string | null;
   /** Depreciation settings: only accepted until the first depreciation has been posted. */
   depreciation?: { method: "straight_line" | "declining_balance" | "none"; usefulLifeMonths: number | null; residualValue: number; startDate: string | null };
 };
@@ -150,6 +153,15 @@ export async function updateAssetDetails(tenantId: string, userId: string, id: s
 
   const patch: Partial<typeof assets.$inferInsert> = { name, description: input.description.trim() || null, categoryId: input.categoryId, locationId: input.locationId || null, updatedAt: new Date() };
 
+  if (input.projectId !== undefined && (input.projectId || null) !== (a.projectId ?? null)) {
+    // A project closed or switched off can't take it on; the one it already has is kept.
+    try {
+      patch.projectId = input.projectId ? await resolveProjectTag(tenantId, input.projectId, undefined) : null;
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : "Choose a valid project.");
+    }
+  }
+
   const retired = (RETIRED_STATUSES as string[]).includes(a.status);
   if (input.depreciation) {
     const d = input.depreciation;
@@ -172,7 +184,7 @@ export async function updateAssetDetails(tenantId: string, userId: string, id: s
     entityType: "asset",
     entityId: a.id,
     before: { name: a.name, description: a.description, categoryId: a.categoryId, locationId: a.locationId, method: a.depreciationMethod, usefulLifeMonths: a.usefulLifeMonths, residualValue: a.residualValue, startDate: a.depreciationStartDate },
-    after: { name, description: patch.description, categoryId: patch.categoryId, locationId: patch.locationId, method: patch.depreciationMethod ?? a.depreciationMethod, usefulLifeMonths: patch.usefulLifeMonths ?? a.usefulLifeMonths, residualValue: patch.residualValue ?? a.residualValue, startDate: patch.depreciationStartDate ?? a.depreciationStartDate },
+    after: { name, description: patch.description, categoryId: patch.categoryId, locationId: patch.locationId, projectId: patch.projectId === undefined ? a.projectId : patch.projectId, method: patch.depreciationMethod ?? a.depreciationMethod, usefulLifeMonths: patch.usefulLifeMonths ?? a.usefulLifeMonths, residualValue: patch.residualValue ?? a.residualValue, startDate: patch.depreciationStartDate ?? a.depreciationStartDate },
   });
   return { ok: true };
 }

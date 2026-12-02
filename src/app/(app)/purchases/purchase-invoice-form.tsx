@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useOpeningDateGuard } from "@/components/inventory/opening-date";
 import { useRouter } from "next/navigation";
+import { useProjectChoices } from "@/components/project-select";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { okToChange } from "../suppliers/reconcile/confirm-change";
 import { useWithAdded } from "@/components/quick-add/use-with-added";
@@ -36,6 +37,8 @@ type LineRow = {
   discount: string;
   /** On a VAT bill: whether the line carries VAT. */
   taxTreatment: LineTreatment;
+  /** Typed lines only, with project accounting on: the project this line's cost goes to. */
+  projectId?: string;
 };
 
 const BILL_TYPE_OPTIONS: { value: CashBillType; label: string }[] = [
@@ -79,7 +82,7 @@ export type InitialInvoice = {
   billAvailable?: boolean | null;
   vendorId: string;
   billType: CashBillType;
-  lines: { itemId: string | null; categoryId?: string | null; description: string; rate: number; quantity: number; discount: number; taxTreatment?: LineTreatment }[];
+  lines: { itemId: string | null; categoryId?: string | null; description: string; rate: number; quantity: number; discount: number; taxTreatment?: LineTreatment; projectId?: string | null }[];
   payments: PaymentLine[];
   /** A purchase recorded by amount, waiting for its items: the amount it was recorded with. The items should add up to it. */
   pendingTotal?: number | null;
@@ -135,6 +138,9 @@ export function PurchaseInvoiceForm({
   const [billType, setBillType] = useState<CashBillType>(initial?.billType ?? "no_bill");
   // Reconciled: the date, bill type, items and payments are locked; the supplier, bill number, due date and bill in hand can still change, with a reason when the supplier changes.
   const lockedRecon = Boolean(initial?.reconciled);
+  // Typed lines (Track COGS off) are costs: each can go to a project. Stocked lines go to Inventory, which carries none.
+  const projectChoices = useProjectChoices((initial?.lines ?? []).map((l) => l.projectId ?? "").filter(Boolean));
+  const showLineProjects = typed && Boolean(projectChoices && projectChoices.length > 0);
   const [changeReason, setChangeReason] = useState("");
   const [lines, setLines] = useState<LineRow[]>(() =>
     initial && initial.lines.length > 0
@@ -146,6 +152,7 @@ export function PurchaseInvoiceForm({
           quantity: String(l.quantity),
           discount: String(l.discount),
           taxTreatment: l.taxTreatment ?? "taxable",
+          projectId: l.projectId ?? undefined,
         }))
       : Array.from({ length: MIN_LINES }, emptyLine)
   );
@@ -278,6 +285,7 @@ export function PurchaseInvoiceForm({
         lines: lines.filter(isLineComplete).map((l) => ({
           itemId: typed ? null : l.itemId || null,
           ...(typed && l.categoryId ? { categoryId: l.categoryId } : {}),
+          ...(typed && l.projectId ? { projectId: l.projectId } : {}),
           description: l.description.trim(),
           rate: parseFloat(l.rate) || 0,
           quantity: parseFloat(l.quantity) || 0,
@@ -456,6 +464,7 @@ export function PurchaseInvoiceForm({
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Gross</th>
                 {showDiscount && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Discount</th>}
                 {showTreatment && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">VAT</th>}
+                {showLineProjects && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Project</th>}
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Amount</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">VAT amount</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Total</th>
@@ -527,6 +536,18 @@ export function PurchaseInvoiceForm({
                           {LINE_TREATMENTS.map((t) => (
                             <option key={t.value} value={t.value}>
                               {t.value === "taxable" ? `Taxable ${vatRate}%` : t.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                    )}
+                    {showLineProjects && (
+                      <td className="px-1 py-1 text-center">
+                        <select aria-label={`Line ${i + 1} project`} value={line.projectId ?? ""} disabled={lockedRecon} onChange={(e) => updateLine(i, "projectId", e.target.value)} className={`w-[150px] ${cellInputCls}`}>
+                          <option value="">No project</option>
+                          {projectChoices?.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
                             </option>
                           ))}
                         </select>

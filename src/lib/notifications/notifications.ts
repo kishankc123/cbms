@@ -6,6 +6,8 @@ import { DUE_SOON_DAYS } from "@/lib/compliance/engine/status";
 import { complianceSummary, needsAttention, type NeedsAttentionItem } from "@/lib/dashboard/aggregates";
 import { payrollPeriodLabel } from "@/lib/payroll/period-label";
 import { currentTaxYearFor, reviewItems } from "@/lib/tax-depreciation/reports";
+import { projectsEnabled } from "@/lib/projects/tags";
+import { listProjects, projectFigures } from "@/lib/projects/projects";
 import { plural, type Notif, type NotifGroup, type NotifState, type StateAction } from "./notification-rules";
 
 export * from "./notification-rules";
@@ -148,6 +150,27 @@ export async function loadNotifications(tenantId: string, today: string, allowed
         if (year === null) return;
         const items = await reviewItems(tenantId, year);
         if (items.length > 0) out.push({ key: "tax_depreciation_review", group: "verify", severity: "info", title: `${plural(items.length, "tax depreciation item needs", "tax depreciation items need")} a decision`, detail: "Asset classes, concessions or periods of use to confirm.", href: "/assets/tax-depreciation", count: items.length, amount: null, sinceDays: null });
+      })()
+    );
+  }
+
+  // Projects over their cost budget, and projects past their end date that are still open (only for an organization that uses projects).
+  if (allowed("projects_over_budget") || allowed("projects_past_end")) {
+    tasks.push(
+      (async () => {
+        if (!(await projectsEnabled(tenantId))) return;
+        const active = (await listProjects(tenantId)).filter((p) => p.status === "active");
+        if (active.length === 0) return;
+        const names = (list: { name: string }[]) => (list.length > 3 ? `${list.slice(0, 3).map((p) => p.name).join(", ")} and ${list.length - 3} more` : list.map((p) => p.name).join(", "));
+        if (allowed("projects_over_budget")) {
+          const figures = await projectFigures(tenantId, active.map((p) => p.id));
+          const over = active.filter((p) => (figures.get(p.id)?.budgetUsed ?? 0) >= 1);
+          if (over.length > 0) out.push({ key: "projects_over_budget", group: "alert", severity: "action", title: `${plural(over.length, "project is", "projects are")} over budget`, detail: names(over), href: "/projects", count: over.length, amount: null, sinceDays: null });
+        }
+        if (allowed("projects_past_end")) {
+          const late = active.filter((p) => p.endDate && p.endDate < today);
+          if (late.length > 0) out.push({ key: "projects_past_end", group: "verify", severity: "info", title: `${plural(late.length, "project is", "projects are")} past the end date and still open`, detail: `${names(late)}. Close it, or move its end date.`, href: "/projects", count: late.length, amount: null, sinceDays: daysSince(late.reduce((m, p) => (p.endDate! < m ? p.endDate! : m), late[0].endDate!), today) });
+        }
       })()
     );
   }

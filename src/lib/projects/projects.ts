@@ -1,8 +1,9 @@
-import { and, asc, eq, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { accounts, customers, expenses, journalEntries, journalLines, projectBudgets, projects, purchaseBills, salesInvoices } from "@/db/schema";
+import { accounts, customers, expenses, journalEntries, journalLines, projectBudgets, projectSplits, projects, purchaseBills, salesInvoices } from "@/db/schema";
 import { logAuditEvent } from "@/lib/audit";
 import { projectInputProblem, type ProjectInput, type ProjectStatus } from "./rules";
+import { shareByProject } from "./line-projects";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -175,7 +176,9 @@ export async function projectFigures(tenantId: string, projectIds: string[]): Pr
   const out = new Map<string, ProjectFigures>(projectIds.map((id) => [id, { revenue: 0, costs: 0, budgetTotal: 0, budgetUsed: null, receivable: 0, payable: 0 }]));
   if (projectIds.length === 0) return out;
 
-  const [lines, budgets, owed, bills, spend] = await Promise.all([
+  // A bill or invoice is the project's when it, or one of its lines, is assigned to it.
+  const lineOn = (column: typeof salesInvoices.lineItems | typeof purchaseBills.lineItems) => sql`exists (select 1 from jsonb_array_elements(${column}) e where e->>'projectId' in (${sql.join(projectIds.map((id) => sql`${id}`), sql`, `)}))`;
+  const [lines, budgets, invoiceRows, billRows, expenseRows, splitRows] = await Promise.all([
     db
       .select({ projectId: journalLines.projectId, category: accounts.category, net: sql<string>`coalesce(sum(${journalLines.creditAmount} - ${journalLines.debitAmount}), 0)` })
       .from(journalLines)
@@ -185,20 +188,18 @@ export async function projectFigures(tenantId: string, projectIds: string[]): Pr
       .groupBy(journalLines.projectId, accounts.category),
     db.select({ projectId: projectBudgets.projectId, total: sql<string>`sum(${projectBudgets.amount})` }).from(projectBudgets).where(and(eq(projectBudgets.tenantId, tenantId), inArray(projectBudgets.projectId, projectIds))).groupBy(projectBudgets.projectId),
     db
-      .select({ projectId: salesInvoices.projectId, owed: sql<string>`coalesce(sum(${salesInvoices.total} - ${salesInvoices.amountPaid}), 0)` })
+      .select({ projectId: salesInvoices.projectId, total: salesInvoices.total, paid: salesInvoices.amountPaid, lines: salesInvoices.lineItems })
       .from(salesInvoices)
-      .where(and(eq(salesInvoices.tenantId, tenantId), inArray(salesInvoices.projectId, projectIds), notInArray(salesInvoices.status, ["void", "draft"])))
-      .groupBy(salesInvoices.projectId),
+      .where(and(eq(salesInvoices.tenantId, tenantId), notInArray(salesInvoices.status, ["void", "draft"]), or(inArray(salesInvoices.projectId, projectIds), lineOn(salesInvoices.lineItems)))),
     db
-      .select({ projectId: purchaseBills.projectId, owed: sql<string>`coalesce(sum(${purchaseBills.total} - ${purchaseBills.amountPaid}), 0)` })
+      .select({ projectId: purchaseBills.projectId, total: purchaseBills.total, paid: purchaseBills.amountPaid, lines: purchaseBills.lineItems })
       .from(purchaseBills)
-      .where(and(eq(purchaseBills.tenantId, tenantId), inArray(purchaseBills.projectId, projectIds), notInArray(purchaseBills.status, ["void", "draft"])))
-      .groupBy(purchaseBills.projectId),
+      .where(and(eq(purchaseBills.tenantId, tenantId), notInArray(purchaseBills.status, ["void", "draft"]), or(inArray(purchaseBills.projectId, projectIds), lineOn(purchaseBills.lineItems)))),
     db
-      .select({ projectId: expenses.projectId, owed: sql<string>`coalesce(sum(${expenses.amountPayable} - ${expenses.amountPaid}), 0)` })
+      .select({ id: expenses.id, projectId: expenses.projectId, owed: sql<string>`${expenses.amountPayable} - ${expenses.amountPaid}` })
       .from(expenses)
-      .where(and(eq(expenses.tenantId, tenantId), inArray(expenses.projectId, projectIds), ne(expenses.status, "void")))
-      .groupBy(expenses.projectId),
+      .where(and(eq(expenses.tenantId, tenantId), ne(expenses.status, "void"), or(inArray(expenses.projectId, projectIds), sql`exists (select 1 from project_splits s where s.source_type = 'expense' and s.source_id = ${expenses.id} and s.project_id in (${sql.join(projectIds.map((id) => sql`${id}`), sql`, `)}))`))),
+    db.select({ sourceId: projectSplits.sourceId, projectId: projectSplits.projectId, amount: projectSplits.amount }).from(projectSplits).where(and(eq(projectSplits.tenantId, tenantId), eq(projectSplits.sourceType, "expense"))),
   ]);
 
   for (const l of lines) {
@@ -208,8 +209,19 @@ export async function projectFigures(tenantId: string, projectIds: string[]): Pr
     else if (l.category === "expense") f.costs = round2(f.costs - Number(l.net));
   }
   for (const b of budgets) out.get(b.projectId)!.budgetTotal = Number(b.total);
-  for (const o of owed) if (o.projectId) out.get(o.projectId)!.receivable = round2(Number(o.owed));
-  for (const o of [...bills, ...spend]) if (o.projectId) out.get(o.projectId)!.payable = round2(out.get(o.projectId)!.payable + Number(o.owed));
+  const give = (owed: number, shares: Map<string | null, number>, field: "receivable" | "payable") => {
+    for (const [projectId, share] of shares) {
+      const f = projectId ? out.get(projectId) : undefined;
+      if (f) f[field] = round2(f[field] + owed * share);
+    }
+  };
+  for (const r of invoiceRows) give(Number(r.total) - Number(r.paid), shareByProject(((r.lines ?? []) as { unitPrice: number; quantity: number; discount?: number; projectId?: string | null }[]).map((l) => ({ ...l, rate: l.unitPrice })), r.projectId), "receivable");
+  for (const r of billRows) give(Number(r.total) - Number(r.paid), shareByProject((r.lines ?? []) as { rate: number; quantity: number; discount?: number; projectId?: string | null }[], r.projectId), "payable");
+  for (const r of expenseRows) {
+    const parts = splitRows.filter((s) => s.sourceId === r.id);
+    const total = parts.reduce((s, p) => s + Number(p.amount), 0);
+    give(Number(r.owed), parts.length > 0 && total > 0 ? new Map(parts.map((p) => [p.projectId, Number(p.amount) / total])) : new Map([[r.projectId, 1]]), "payable");
+  }
   for (const f of out.values()) f.budgetUsed = f.budgetTotal > 0 ? f.costs / f.budgetTotal : null;
   return out;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barFor, buildTimeline, phaseOf, projectInputProblem } from "./rules";
+import { allocateByAmount, barFor, buildTimeline, phaseOf, projectInputProblem, splitProblem } from "./rules";
 
 describe("phaseOf", () => {
   const base = { status: "active" as const, startDate: "2026-10-01", endDate: "2026-12-30", budgetUsed: 0.5 };
@@ -65,5 +65,26 @@ describe("projectInputProblem", () => {
     expect(projectInputProblem({ ...ok, budgets: [{ accountId: "a", amount: 0 }] })).toMatch(/above zero/);
     expect(projectInputProblem({ ...ok, budgets: [{ accountId: "a", amount: 5 }, { accountId: "a", amount: 6 }] })).toMatch(/once/);
     expect(projectInputProblem({ ...ok, budgets: [{ accountId: "", amount: 5 }] })).toMatch(/Choose an account/);
+  });
+});
+
+describe("splitting a cost", () => {
+  it("shares a total in proportion, to the paisa, and always adds up", () => {
+    expect(allocateByAmount(100, [1, 1, 1])).toEqual([33.34, 33.33, 33.33]);
+    expect(allocateByAmount(10000, [6000, 3000, 1000])).toEqual([6000, 3000, 1000]);
+    expect(allocateByAmount(0.05, [1, 1, 1]).reduce((s, v) => s + v, 0)).toBeCloseTo(0.05, 10);
+    expect(allocateByAmount(500, [0, 0])).toEqual([0, 0]);
+    const parts = allocateByAmount(1234.57, [3, 7, 11, 13]);
+    expect(Math.round(parts.reduce((s, v) => s + v, 0) * 100)).toBe(123457);
+  });
+
+  it("says what is wrong with a split", () => {
+    const ok = [{ projectId: "a", amount: 600 }, { projectId: "b", amount: 300 }, { projectId: null, amount: 100 }];
+    expect(splitProblem(1000, ok)).toBeNull();
+    expect(splitProblem(1000, ok.slice(0, 1))).toMatch(/at least two/);
+    expect(splitProblem(1000, [{ projectId: "a", amount: 900 }, { projectId: "b", amount: 50 }])).toMatch(/add up to 950.00 but the expense is 1000.00/);
+    expect(splitProblem(1000, [{ projectId: "a", amount: 500 }, { projectId: "a", amount: 500 }])).toMatch(/only appear once/);
+    expect(splitProblem(1000, [{ projectId: null, amount: 500 }, { projectId: null, amount: 500 }])).toMatch(/Only one part/);
+    expect(splitProblem(1000, [{ projectId: "a", amount: 1000 }, { projectId: "b", amount: 0 }])).toMatch(/above zero/);
   });
 });

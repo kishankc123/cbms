@@ -36,6 +36,7 @@ const usesPermission = (body: string, action: string) => new RegExp(`can\\(\\s*s
 
 /** Actions that do not follow the naming rule, with the reason. */
 const EXCEPTIONS: Record<string, string> = {
+  "app/(app)/projects/stock/actions.ts#voidStockForProject": "Projects has no Void permission; the action needs Edit on both Projects and Inventory, as issuing the stock does",
   "app/(app)/bank-reconciliation/actions.ts#unmatch": "Bank Reconciliation has no Void permission; Edit is its strongest",
   "app/(app)/suppliers/reconcile/actions.ts#unmatchAction": "takes a suggested or confirmed pairing apart in a reconciliation worksheet, which posts nothing; it needs Edit on Purchases, as making the match does",
   "app/(app)/bank-reconciliation/actions.ts#classifyUnmatchedLedgerLine": "Bank Reconciliation has no Void permission; Edit is its strongest",

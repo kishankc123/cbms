@@ -119,6 +119,7 @@ const NAV: NavEntry[] = [
       { href: "/payroll/attendance", label: "Attendance" },
       { href: "/payroll/structure", label: "Salary structure" },
       { href: "/payroll/incentives", label: "Performance incentives" },
+      { href: "/payroll/project-allocation", label: "Project allocation" },
       { href: "/payroll/salary-sheet", label: "Payroll processing" },
       { href: "/payroll/contributions", label: "Contributions" },
       { href: "/payroll/tax", label: "Tax configuration" },
@@ -229,6 +230,8 @@ function visibleNav(items: NavEntry[], session: Awaited<ReturnType<typeof requir
   const allowed = (access: string | undefined) => !access || (access === "admin" ? isOrgAdmin(session.role) : can(session, access, "view"));
   return items
     .filter((item) => projectsOn || item.href !== "/projects")
+    // The Payroll > Project allocation page exists only while the organization uses projects.
+    .map((item) => (projectsOn || !item.children ? item : { ...item, children: item.children.filter((c) => c.href !== "/payroll/project-allocation") }))
     .map((original) => {
       // With Track COGS off no stock is kept, so the Inventory menu is just the list of items. Purchases look the same either way.
       const item = !trackInventory && original.href === "/inventory" ? { ...original, label: "Items" } : original;

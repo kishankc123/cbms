@@ -20,7 +20,7 @@ function useSetParams() {
   };
 }
 
-export function ViewSelect({ view, otherLabel = "Comparative" }: { view: "standard" | "comparative"; otherLabel?: string }) {
+export function ViewSelect({ view, otherLabel = "Comparative", extra }: { view: string; otherLabel?: string; /** More views, after the two (the Profit & Loss by project). */ extra?: { value: string; label: string }[] }) {
   const set = useSetParams();
   return (
     <label className="block">
@@ -28,6 +28,30 @@ export function ViewSelect({ view, otherLabel = "Comparative" }: { view: "standa
       <Select value={view} onChange={(e) => set({ view: e.target.value === "standard" ? null : e.target.value })} className="w-44">
         <option value="standard">Standard</option>
         <option value="comparative">{otherLabel}</option>
+        {extra?.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </Select>
+    </label>
+  );
+}
+
+/** The Profit & Loss of one project, or of what is not assigned to any (the Standard view). */
+export function ProjectFilter({ value, projects }: { value: string; projects: { id: string; name: string }[] }) {
+  const set = useSetParams();
+  return (
+    <label className="block">
+      <span className="mb-1 block text-xs font-medium text-ink-2">Project</span>
+      <Select value={value} onChange={(e) => set({ project: e.target.value || null })} className="w-52">
+        <option value="">All entries</option>
+        <option value="none">Not assigned to a project</option>
+        {projects.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
       </Select>
     </label>
   );

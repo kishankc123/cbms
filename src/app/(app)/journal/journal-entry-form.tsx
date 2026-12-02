@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createManualJournalEntry } from "./actions";
+import { checkProjectBudget } from "@/app/(app)/projects/actions";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useProblem, type FieldRules } from "@/components/problem-dialog";
 import { DatePicker } from "@/components/calendar/date-picker";
 import { useProjectChoices } from "@/components/project-select";
@@ -27,6 +29,7 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
   const [description, setDescription] = useState("");
   const [rows, setRows] = useState([{ ...EMPTY_ROW }, { ...EMPTY_ROW }]);
   const [busy, setBusy] = useState(false);
+  const ask = useConfirm();
   // The Project column appears only when the organization uses projects. A line can carry one only if it is an income or expense line.
   const projectChoices = useProjectChoices();
   const showProjects = Boolean(projectChoices && projectChoices.length > 0);
@@ -49,6 +52,12 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
   }
 
   async function post() {
+    // A cost that would take a project past its budget is asked about first (it never blocks).
+    const costs = showProjects
+      ? rows.flatMap((r) => (r.projectId && accounts.find((a) => a.id === r.accountId)?.category === "expense" ? [{ projectId: r.projectId, accountId: r.accountId, amount: Math.round(((parseFloat(r.debitAmount) || 0) - (parseFloat(r.creditAmount) || 0)) * 100) / 100 }] : []))
+      : [];
+    const warnings = costs.length > 0 ? await checkProjectBudget({ items: costs }).catch(() => []) : [];
+    if (warnings.length > 0 && !(await ask(`${warnings.join(" ")} Post anyway?`, { confirmLabel: "Post anyway" }))) return;
     setBusy(true);
     try {
       const result = await createManualJournalEntry({

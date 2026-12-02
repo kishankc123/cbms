@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useWithAdded } from "@/components/quick-add/use-with-added";
 import { SupplierSelect, ItemSelect } from "@/components/quick-add/pickers";
 import { LineDescription } from "@/components/line-description";
+import { useProjectChoices } from "@/components/project-select";
 import { createPurchaseReturn } from "./actions";
 
 import { useProblem, type FieldRules } from "@/components/problem-dialog";
@@ -24,6 +25,8 @@ type LineRow = {
   discount: string;
   /** On a return of a VAT bill: whether the line carried VAT. */
   taxTreatment: LineTreatment;
+  /** Typed lines, with project accounting on: the project the original cost was on. */
+  projectId?: string;
 };
 
 const MIN_LINES = 4;
@@ -99,6 +102,8 @@ export function PurchaseReturnForm({
   const [withVat, setWithVat] = useState(false);
   const [oldStock, setOldStock] = useState(false);
   const typed = !trackCogs && !oldStock;
+  const projectChoices = useProjectChoices();
+  const showLineProjects = typed && Boolean(projectChoices && projectChoices.length > 0);
   const [saving, setSaving] = useState(false);
   // Problems are shown in a dialog that says why; closing it puts the cursor in the field that needs attention.
   const { report, reportError, dialog } = useProblem();
@@ -191,6 +196,7 @@ export function PurchaseReturnForm({
           quantity: parseFloat(l.quantity) || 0,
           discount: parseFloat(l.discount) || 0,
           ...(withVat && l.taxTreatment !== "taxable" ? { taxTreatment: l.taxTreatment } : {}),
+          ...(typed && l.projectId ? { projectId: l.projectId } : {}),
         })),
       });
 
@@ -289,6 +295,7 @@ export function PurchaseReturnForm({
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Gross</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Discount</th>
                 {withVat && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">VAT</th>}
+                {showLineProjects && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Project</th>}
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Amount</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">VAT amount</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Total</th>
@@ -358,6 +365,18 @@ export function PurchaseReturnForm({
                           {LINE_TREATMENTS.map((t) => (
                             <option key={t.value} value={t.value}>
                               {t.value === "taxable" ? `Taxable ${vatRate}%` : t.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                    )}
+                    {showLineProjects && (
+                      <td className="px-1 py-1 text-center">
+                        <select aria-label={`Line ${i + 1} project`} value={line.projectId ?? ""} onChange={(e) => updateLine(i, "projectId", e.target.value)} className={`w-[150px] ${cellInputCls}`}>
+                          <option value="">No project</option>
+                          {projectChoices?.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
                             </option>
                           ))}
                         </select>

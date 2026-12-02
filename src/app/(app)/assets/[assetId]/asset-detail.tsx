@@ -12,6 +12,7 @@ import { updateAsset, voidAssetPurchaseAction, voidOpeningAssetAction, type Asse
 import { METHOD_LABEL, money } from "../shared";
 
 import { AmountInput } from "@/components/ui/amount-input";
+import { ProjectSelect } from "@/components/project-select";
 const TABS = [
   { id: "overview", label: "Overview" },
   { id: "purchase", label: "Purchase" },
@@ -303,6 +304,7 @@ function EditModal({ data, onClose }: { data: AssetDetailData; onClose: () => vo
   const [description, setDescription] = useState(a.description);
   const [categoryId, setCategoryId] = useState(a.categoryId);
   const [locationId, setLocationId] = useState(a.locationId ?? "");
+  const [projectId, setProjectId] = useState(a.projectId ?? "");
   const [method, setMethod] = useState(a.depreciationMethod);
   const [months, setMonths] = useState(a.usefulLifeMonths ? String(a.usefulLifeMonths) : "");
   const [residual, setResidual] = useState(String(a.residualValue));
@@ -317,6 +319,7 @@ function EditModal({ data, onClose }: { data: AssetDetailData; onClose: () => vo
         description,
         categoryId,
         locationId: locationId || null,
+        projectId: projectId || null,
         ...(canEditDepreciation ? { depreciation: { method, usefulLifeMonths: method === "none" ? null : Number(months) || null, residualValue: Number(residual) || 0, startDate: startDate || null } } : {}),
       });
       if (!r.ok) {
@@ -373,6 +376,7 @@ function EditModal({ data, onClose }: { data: AssetDetailData; onClose: () => vo
               </select>
             </div>
           </div>
+          <ProjectSelect value={projectId} onChange={setProjectId} hint="Its depreciation each month is a cost of this project." />
           <div>
             <label className="mb-1 block text-xs text-gray-500">Description</label>
             <textarea rows={2} className={input} value={description} onChange={(e) => setDescription(e.target.value)} />

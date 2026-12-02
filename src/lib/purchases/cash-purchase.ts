@@ -13,6 +13,7 @@ import { resettleParty } from "@/lib/ledger/party-settlement";
 import { assertBillNumberFree, discardBill, insertEmbeddedSupplierPayment } from "@/lib/purchases/bill-records";
 import { lineVatRate, type LineTreatment } from "@/lib/purchases/vat-lines";
 import { resolveProjectTag } from "@/lib/projects/tags";
+import { resolveLineProjects } from "@/lib/projects/line-projects";
 
 // A Consumable purchase: one bill with one or more lines, booked to purchase categories. The rules and the writer live
 // here so the Add New form, the edit form and Import Purchases all post the same way. Kept out of the "use server" action
@@ -25,7 +26,7 @@ export type CashBillType = "vat" | "pan" | "estimate" | "challan" | "no_bill";
 export type CashPaymentLine = { accountId: string; amount: number; modeId?: string | null };
 
 // One line of a Consumable purchase: what was bought, and the purchase category it is booked to.
-export type CashPurchaseLine = { description: string; categoryId: string; rate: number; quantity: number; discount: number; /** On a VAT bill: whether the line carries VAT. Missing means taxable. */ taxTreatment?: LineTreatment };
+export type CashPurchaseLine = { description: string; categoryId: string; rate: number; quantity: number; discount: number; /** On a VAT bill: whether the line carries VAT. Missing means taxable. */ taxTreatment?: LineTreatment; /** A project of this line's own; blank, the line follows the bill's project. */ projectId?: string | null };
 
 // A Consumable purchase is ONE bill with one or more lines. It is settled by whatever payments are recorded with
 // it — in full, in part or not at all; what isn't paid is owed to the supplier (Accounts Payable), so a supplier
@@ -93,12 +94,20 @@ export function cashPurchaseEntryLines(
   taxReceivableId: string | null,
   billNumber: string,
   paymentList: CashPaymentLine[],
-  payable: { accountId: string; amount: number } | null
+  payable: { accountId: string; amount: number } | null,
+  /** The bill's project: the lines that name none of their own go to it. */
+  docProjectId: string | null = null
 ): PostLineInput[] {
   const claimTax = tax > 0 && taxReceivableId;
-  const byCategory = new Map<string, number>();
-  for (const c of computed) byCategory.set(c.line.categoryId, round2((byCategory.get(c.line.categoryId) ?? 0) + c.taxable + (claimTax ? 0 : c.vat)));
-  const lines: PostLineInput[] = [...byCategory].map(([accountId, amount]) => ({ accountId, debitAmount: amount, description: `Bill ${billNumber}` }));
+  // One cost line per category and project, so each project gets what its lines cost.
+  const byCategory = new Map<string, { accountId: string; projectId: string | null; amount: number }>();
+  for (const c of computed) {
+    const projectId = c.line.projectId || docProjectId || null;
+    const key = `${c.line.categoryId}|${projectId ?? ""}`;
+    const have = byCategory.get(key) ?? { accountId: c.line.categoryId, projectId, amount: 0 };
+    byCategory.set(key, { ...have, amount: round2(have.amount + c.taxable + (claimTax ? 0 : c.vat)) });
+  }
+  const lines: PostLineInput[] = [...byCategory.values()].map((g) => ({ accountId: g.accountId, debitAmount: g.amount, description: `Bill ${billNumber}`, projectId: g.projectId }));
   if (claimTax) lines.push({ accountId: taxReceivableId, debitAmount: tax, description: `Tax on bill ${billNumber}` });
   if (payable && payable.amount > 0) lines.push({ accountId: payable.accountId, creditAmount: payable.amount, description: `Bill ${billNumber}` });
   for (const payment of paymentList.filter((p) => p.accountId && p.amount > 0)) {
@@ -115,7 +124,7 @@ export async function taxReceivableIdIfClaimed(tenantId: string, tax: number) {
 }
 
 export function billLineItems(computed: { line: CashPurchaseLine }[]): PurchaseLineItem[] {
-  return computed.map(({ line }) => ({ itemId: null, categoryId: line.categoryId, description: line.description.trim(), rate: line.rate, quantity: line.quantity, discount: line.discount, ...(line.taxTreatment ? { taxTreatment: line.taxTreatment } : {}) }));
+  return computed.map(({ line }) => ({ itemId: null, categoryId: line.categoryId, description: line.description.trim(), rate: line.rate, quantity: line.quantity, discount: line.discount, ...(line.taxTreatment ? { taxTreatment: line.taxTreatment } : {}), ...(line.projectId ? { projectId: line.projectId } : {}) }));
 }
 
 /**
@@ -137,6 +146,7 @@ export async function createCashPurchaseCore(
   const prepared = await prepareCashPurchase(tenantId, input, { skipCategoryCheck: opts.pending });
   const vendorId = input.vendorId || null;
   const projectId = await resolveProjectTag(tenantId, input.projectId);
+  await resolveLineProjects(tenantId, prepared.computed.map((c) => c.line));
 
   // Bills without a supplier number get AUTO-n, skipping any already used.
   let billNumber = input.billNumber.trim();
@@ -185,7 +195,7 @@ export async function createCashPurchaseCore(
       referenceNumber: billNumber,
       memo: opts.pending ? `Stockable purchase ${billNumber} (item details to come)` : `${opts.stockable ? "Stockable" : "Consumable"} purchase ${billNumber}`,
       createdBy: userId,
-      lines: cashPurchaseEntryLines(prepared.computed, prepared.tax, taxReceivableId, billNumber, input.payments, payable),
+      lines: cashPurchaseEntryLines(prepared.computed, prepared.tax, taxReceivableId, billNumber, input.payments, payable, projectId),
       projectId,
     });
     if (prepared.paid > 0) {
