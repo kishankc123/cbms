@@ -4,6 +4,7 @@ import { accounts } from "./accounts";
 import { vendors } from "./purchases";
 import { expenses } from "./expenses";
 import { paymentModes } from "./payment-modes";
+import { projects } from "./projects";
 
 export const recurringExpenseFrequencyEnum = pgEnum("recurring_expense_frequency", ["monthly", "quarterly", "half_yearly", "yearly", "custom"]);
 export const recurringExpenseRecognitionRuleEnum = pgEnum("recurring_expense_recognition_rule", ["first_day", "last_day", "specific_day"]);
@@ -65,6 +66,8 @@ export const recurringExpenses = pgTable("recurring_expenses", {
   notes: text("notes"),
   /** The recurring expense's own liability account under Recurring Payable, where each occurrence is owed until it is paid. Empty when it has a supplier: the supplier's own account is used then. */
   payableAccountId: uuid("payable_account_id").references(() => accounts.id),
+  /** The project each occurrence is a cost of, when project accounting is used. */
+  projectId: uuid("project_id").references(() => projects.id),
 
   status: recurringExpenseStatusEnum("status").notNull().default("active"),
   pausedAt: timestamp("paused_at", { withTimezone: true }),

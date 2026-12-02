@@ -7,6 +7,7 @@ import { useWithAdded } from "@/components/quick-add/use-with-added";
 import { CustomerSelect, ItemSelect } from "@/components/quick-add/pickers";
 import { LineDescription } from "@/components/line-description";
 import { createSalesReturn } from "./actions";
+import { ProjectSelect } from "@/components/project-select";
 
 import { useProblem, type FieldRules } from "@/components/problem-dialog";
 import { DatePicker } from "@/components/calendar/date-picker";
@@ -93,6 +94,7 @@ export function SalesReturnForm({
   const [lines, setLines] = useState<LineRow[]>(() => Array.from({ length: MIN_LINES }, emptyLine));
   const [saving, setSaving] = useState(false);
   const [oldStock, setOldStock] = useState(false);
+  const [projectId, setProjectId] = useState("");
   const typed = !trackCogs && !oldStock;
   // Problems are shown in a dialog that says why; closing it puts the cursor in the field that needs attention.
   const { report, reportError, dialog } = useProblem();
@@ -171,6 +173,7 @@ export function SalesReturnForm({
         noteNumber: noteNumber.trim(),
         noteDate,
         customerId,
+        projectId: projectId || null,
         ...(!trackCogs && oldStock ? { oldStock: true } : {}),
         lines: lines.filter(isLineComplete).map((l) => ({
           itemId: typed ? null : l.itemId || null,
@@ -236,6 +239,7 @@ export function SalesReturnForm({
             />
             </div>
           </div>
+          <ProjectSelect value={projectId} onChange={setProjectId} hint="The project the returned sale belonged to. The return takes its revenue off that project." />
         </div>
       </section>
 

@@ -16,6 +16,7 @@ import { resettleParty } from "@/lib/ledger/party-settlement";
 import { salesVatRate } from "@/lib/sales/vat";
 import { assertInventoryDate, assertItemsUsable, assertStockTimeline, moveStock, unwindStock } from "@/lib/inventory/stock";
 import { recalculateAfter } from "@/lib/inventory/recalc";
+import { resolveProjectTag } from "@/lib/projects/tags";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -27,6 +28,8 @@ export type SalesReturnInput = {
   lines: SalesReturnLine[];
   /** With Track COGS off: these goods were sold while it was on, so they go back into stock and their cost comes back. */
   oldStock?: boolean;
+  /** The project the returned sale belonged to: the return takes its revenue off that project. */
+  projectId?: string | null;
 };
 
 function computeLine(line: SalesReturnLine, vatRate: number) {
@@ -87,6 +90,7 @@ export async function createSalesReturn(input: SalesReturnInput) {
   const taxAmount = round2(computed.reduce((s, c) => s + c.vat, 0));
   const total = round2(subtotal + taxAmount);
 
+  const projectId = await resolveProjectTag(session.tenantId, input.projectId);
   const arId = await getOrCreateCustomerReceivableAccountId(session.tenantId, input.customerId);
   const returnsAccount = await ensureSalesReturnsAccount(session.tenantId);
   let taxPayableId: string | null = null;
@@ -155,6 +159,7 @@ export async function createSalesReturn(input: SalesReturnInput) {
       memo: `Sales return ${noteNumber}`,
       createdBy: session.userId,
       lines,
+      projectId,
     });
 
     if (cost > 0 && cogsId && inventoryId) {
@@ -170,6 +175,7 @@ export async function createSalesReturn(input: SalesReturnInput) {
           { accountId: inventoryId, debitAmount: cost, description: `Stock returned on ${noteNumber}` },
           { accountId: cogsId, creditAmount: cost, description: `Stock returned on ${noteNumber}` },
         ],
+        projectId,
       });
     }
   } catch (e) {

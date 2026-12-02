@@ -13,6 +13,7 @@ import {
 import { salesInvoiceDetail, type DocumentDetailView } from "@/lib/ledger/document-detail";
 import { requireTenantSession, can } from "@/lib/session";
 import { postJournalEntry, reverseJournalEntry, type PostLineInput } from "@/lib/ledger/post";
+import { resolveProjectTag } from "@/lib/projects/tags";
 import { findControlAccount } from "@/lib/ledger/control-accounts";
 import { getOrCreateCustomerReceivableAccountId } from "@/lib/ledger/subledger-accounts";
 import { assertInventoryDate, assertItemsUsable, assertStockAvailable, hasStockHistory, hasTrackedItem, moveStock, unwindStock } from "@/lib/inventory/stock";
@@ -129,7 +130,9 @@ async function postCogsEntry(
   invoiceId: string,
   invoiceNumber: string,
   userId: string,
-  cost: number
+  cost: number,
+  /** The invoice's project: the cost of what was sold is a cost of the project too. */
+  projectId: string | null = null
 ) {
   if (cost <= 0) return;
 
@@ -150,6 +153,7 @@ async function postCogsEntry(
       { accountId: cogs.id, debitAmount: cost, description: `COGS for invoice ${invoiceNumber}` },
       { accountId: inventory.id, creditAmount: cost, description: `COGS for invoice ${invoiceNumber}` },
     ],
+    projectId,
   });
 }
 
@@ -259,6 +263,8 @@ export type SingleInvoiceEditData = {
   customerId: string;
   billType: SalesBillType;
   revenueAccountId: string | null;
+  /** The project the sale belongs to. */
+  projectId: string | null;
   lines: SingleInvoiceEditLine[];
   payments: BatchPaymentLine[];
   /** A line of it was matched to a bank statement or ticked in a cash reconciliation: its date, items and payments are locked, and the customer, revenue account and details can change. */
@@ -332,6 +338,7 @@ export async function getSalesInvoiceForEdit(invoiceId: string): Promise<SingleI
     customerId: (await isCashSale(session.tenantId, invoice.customerId)) ? "" : invoice.customerId,
     billType: invoice.taxTreatment,
     revenueAccountId: invoice.revenueAccountId,
+    projectId: invoice.projectId,
     lines,
     payments,
     reconciled: await isSourceReconciled(session.tenantId, invoiceId),
@@ -421,6 +428,8 @@ export async function updateSingleInvoice(input: UpdateSingleInvoiceInput) {
   const revenueLines = revenueAccountId
     ? [{ accountId: revenueAccountId, amount: subtotal }]
     : await resolveRevenueLines(session.tenantId, validLines.map((l, i) => ({ itemId: l.itemId, amount: computed[i].taxable })));
+  // Checked before anything is reversed, like the rest.
+  const projectId = await resolveProjectTag(session.tenantId, input.projectId, existing.projectId);
 
   let taxPayableId: string | null = null;
   if (taxAmount > 0) {
@@ -472,6 +481,7 @@ export async function updateSingleInvoice(input: UpdateSingleInvoiceInput) {
       amountPaid: paid.toFixed(2),
       status,
       revenueAccountId,
+      projectId,
     })
     .where(eq(salesInvoices.id, input.invoiceId));
 
@@ -492,9 +502,10 @@ export async function updateSingleInvoice(input: UpdateSingleInvoiceInput) {
     memo: `Sales invoice ${invoiceNumber} (edited)`,
     createdBy: session.userId,
     lines,
+    projectId,
   });
 
-  await postCogsEntry(session.tenantId, input.invoiceDate, input.invoiceId, invoiceNumber, session.userId, Math.abs(issued.value));
+  await postCogsEntry(session.tenantId, input.invoiceDate, input.invoiceId, invoiceNumber, session.userId, Math.abs(issued.value), projectId);
 
   if (paid > 0) {
     const paymentLines = input.payments.filter((p) => p.accountId && p.amount > 0);
@@ -562,6 +573,8 @@ export type SingleInvoiceInput = {
   billType?: SalesBillType;
   /** Book the whole invoice to this revenue account; blank: each item's own account, else Sales Revenue. */
   revenueAccountId?: string | null;
+  /** The project the sale belongs to. Left out, an invoice keeps the project it has; null means none. */
+  projectId?: string | null;
   lines: SingleInvoiceLine[];
   payments: SingleInvoicePayment[];
 };
@@ -620,6 +633,7 @@ export async function createSingleInvoice(input: SingleInvoiceInput) {
   const revenueLines = revenueAccountId
     ? [{ accountId: revenueAccountId, amount: subtotal }]
     : await resolveRevenueLines(session.tenantId, validLines.map((l, i) => ({ itemId: l.itemId, amount: computed[i].taxable })));
+  const projectId = await resolveProjectTag(session.tenantId, input.projectId);
 
   let taxPayableId: string | null = null;
   if (taxAmount > 0) {
@@ -653,6 +667,7 @@ export async function createSingleInvoice(input: SingleInvoiceInput) {
       amountPaid: paid.toFixed(2),
       status,
       revenueAccountId,
+      projectId,
     })
     .returning();
 
@@ -675,6 +690,7 @@ export async function createSingleInvoice(input: SingleInvoiceInput) {
       memo: `Sales invoice ${invoiceNumber}`,
       createdBy: session.userId,
       lines,
+      projectId,
     });
 
     // The goods leave stock at their average cost; that cost is the cost of goods sold.
@@ -684,7 +700,7 @@ export async function createSingleInvoice(input: SingleInvoiceInput) {
       validLines.map((l) => ({ itemId: l.itemId, quantity: -l.quantity }))
     );
     stockApplied = true;
-    await postCogsEntry(session.tenantId, input.invoiceDate, invoice.id, invoiceNumber, session.userId, Math.abs(issued.value));
+    await postCogsEntry(session.tenantId, input.invoiceDate, invoice.id, invoiceNumber, session.userId, Math.abs(issued.value), projectId);
 
     if (paid > 0) {
       const paymentLines = input.payments.filter((p) => p.accountId && p.amount > 0);

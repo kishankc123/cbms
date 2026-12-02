@@ -13,6 +13,7 @@ import { D } from "@/components/calendar/date-text";
 import { useWithAdded } from "@/components/quick-add/use-with-added";
 import { SupplierSelect } from "@/components/quick-add/pickers";
 import { BillAvailableToggle } from "@/components/bill-available-toggle";
+import { ProjectSelect } from "@/components/project-select";
 import { useProblem } from "@/components/problem-dialog";
 import { InvoicePaymentModal } from "../purchases/invoice-payment-modal";
 
@@ -116,6 +117,7 @@ function ExpenseForm({
   const [expenseDate, setExpenseDate] = useState(initial?.expenseDate ?? prefill?.expenseDate ?? carry?.expenseDate ?? today());
   const [categoryAccountId, setCategoryAccountId] = useState(initial?.categoryAccountId ?? "");
   const [vendorId, setVendorId] = useState(initial?.vendorId ?? prefill?.vendorId ?? "");
+  const [projectId, setProjectId] = useState(initial?.projectId ?? "");
   const [description, setDescription] = useState(initial?.description ?? prefill?.description ?? "");
   const [invoiceNumber, setInvoiceNumber] = useState(initial?.invoiceNumber ?? prefill?.invoiceNumber ?? "");
   const [invoiceDate, setInvoiceDate] = useState(initial?.invoiceDate ?? "");
@@ -272,6 +274,7 @@ function ExpenseForm({
         tdsAmount: tds,
         otherTaxAmount: otherTax,
         payments: explain ? [] : payments,
+        projectId: projectId || null,
       };
 
       if (initial && locked) {
@@ -484,6 +487,7 @@ function ExpenseForm({
                   <SupplierSelect value={vendorId} options={vendors} onChange={(id) => setVendorId(id)} onAdded={addVendor} disabled={supplierLocked} className={`${controlClass} w-full bg-surface text-left`} />
                 </div>
               </div>
+              <ProjectSelect value={projectId} onChange={setProjectId} disabled={locked} hint={locked ? "The project can't be changed once payments were recorded against the expense in Payments, or it was reconciled." : undefined} />
               {reconciled && (
                 <Field label="Reason for the change">
                   <Input value={changeReason} onChange={(e) => setChangeReason(e.target.value)} placeholder="Needed if you change the category or supplier" />

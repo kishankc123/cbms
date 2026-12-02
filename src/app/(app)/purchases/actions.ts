@@ -18,6 +18,7 @@ import { purchaseBillDetail, type DocumentDetailView } from "@/lib/ledger/docume
 import { decideDetails } from "@/lib/purchases/pending-details";
 import { buildInvoiceJournalLines, computeInvoiceTotals, createStockableInvoiceCore, inventoryValues, purchaseDebits, typedPurchaseLines, type PurchaseInvoiceInput, type PurchaseInvoicePayment } from "@/lib/purchases/stockable-invoice";
 import { isItemPurchase } from "@/lib/inventory/record-method";
+import { resolveProjectTag } from "@/lib/projects/tags";
 import { todayIso } from "@/lib/calendar";
 import { resettleParty } from "@/lib/ledger/party-settlement";
 import { assertBillNumberFree, deleteEmbeddedPaymentsForBill, insertEmbeddedSupplierPayment } from "@/lib/purchases/bill-records";
@@ -124,6 +125,8 @@ export async function updateCashPurchase(input: UpdateCashPurchaseInput) {
   const prepared = await prepareCashPurchase(session.tenantId, input);
   const vendorId = input.vendorId || null;
   const billNumber = input.billNumber.trim() || existing.billNumber;
+  // Checked before anything is reversed, like the rest.
+  const projectId = await resolveProjectTag(session.tenantId, input.projectId, existing.projectId);
 
   // Everything is checked before the old entry is reversed, so a refusal leaves the bill untouched.
   await assertNoLaterPayments(session.tenantId, "purchase_bill", input.billId, "bill");
@@ -151,6 +154,7 @@ export async function updateCashPurchase(input: UpdateCashPurchaseInput) {
       total: prepared.total.toFixed(2),
       status: prepared.status,
       amountPaid: prepared.paid.toFixed(2),
+      projectId,
       ...(input.billAvailable !== undefined ? { billAvailable: input.billAvailable } : {}),
     })
     .where(eq(purchaseBills.id, input.billId));
@@ -164,6 +168,7 @@ export async function updateCashPurchase(input: UpdateCashPurchaseInput) {
     memo: `Consumable purchase ${billNumber} (edited)`,
     createdBy: session.userId,
     lines: cashPurchaseEntryLines(prepared.computed, prepared.tax, taxReceivableId, billNumber, input.payments, payable),
+    projectId,
   });
   if (prepared.paid > 0) {
     const paymentLines = input.payments.filter((p) => p.accountId && p.amount > 0);
@@ -186,6 +191,8 @@ export type CashPurchaseEditData = {
   billAvailable: boolean | null;
   lines: CashPurchaseLine[];
   payments: CashPaymentLine[];
+  /** The project it is a cost of. */
+  projectId: string | null;
   /** A line of it was matched to a bank statement or ticked in a cash reconciliation: its date, items and payments are locked, and the supplier and details can change. */
   reconciled: boolean;
 };
@@ -230,6 +237,7 @@ export async function getCashPurchaseForEdit(billId: string): Promise<CashPurcha
     billAvailable: bill.billAvailable,
     lines,
     payments,
+    projectId: bill.projectId,
     reconciled: await isSourceReconciled(session.tenantId, billId),
   };
 }

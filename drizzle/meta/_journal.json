@@ -1030,6 +1030,20 @@
       "when": 1795858853115,
       "tag": "0146_pending_exempt_amount",
       "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "7",
+      "when": 1796206693241,
+      "tag": "0147_project_accounting",
+      "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1796206853160,
+      "tag": "0148_project_role_permissions",
+      "breakpoints": true
     }
   ]
 }

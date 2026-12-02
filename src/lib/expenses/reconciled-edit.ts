@@ -155,6 +155,8 @@ export async function changeReconciledExpense(tenantId: string, userId: string, 
       memo: `Expense ${existing.expenseNumber} — changed after reconciliation: ${reason}`,
       createdBy: userId,
       lines: moves.map(([accountId, v]) => (v > 0 ? { accountId, debitAmount: v, description: reason } : { accountId, creditAmount: -v, description: reason })),
+      // A move between categories keeps the expense's project, so the project's costs by account follow it.
+      projectId: existing.projectId,
     });
     entryId = entry.id;
   }

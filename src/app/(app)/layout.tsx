@@ -12,6 +12,7 @@ import { listAddNotices } from "@/lib/org-members";
 import { CalendarProvider } from "@/components/calendar/calendar-provider";
 import { InventoryProvider } from "@/components/inventory/opening-date";
 import { getOpeningDate, getTrackInventory } from "@/lib/inventory/stock";
+import { projectsEnabled } from "@/lib/projects/tags";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { AppShell } from "@/components/shell/app-shell";
 import type { NavIconKey } from "@/components/shell/icons";
@@ -71,6 +72,8 @@ const NAV: NavEntry[] = [
       { href: "/expenses/recurring", label: "Recurring Expenses" },
     ],
   },
+  // Only while the organization has turned project accounting on (Settings > General).
+  { href: "/projects", icon: "projects", label: "Projects" },
   {
     href: "/payments",
     icon: "payments",
@@ -203,6 +206,7 @@ const NAV_ACCESS: Record<string, string> = {
   "/suppliers": "purchases",
   "/suppliers/reconcile": "purchases",
   "/expenses": "expenses",
+  "/projects": "projects",
   "/payments": "payments",
   "/inventory": "inventory",
   "/assets": "assets",
@@ -221,9 +225,10 @@ const NAV_ACCESS: Record<string, string> = {
 type NavEntry = { href: string; label: string; icon: NavIconKey; children?: { href: string; label: string }[] };
 
 /** Only what this person may open: a group with no visible children disappears with them. */
-function visibleNav(items: NavEntry[], session: Awaited<ReturnType<typeof requireTenantSession>>, trackInventory: boolean): NavEntry[] {
+function visibleNav(items: NavEntry[], session: Awaited<ReturnType<typeof requireTenantSession>>, trackInventory: boolean, projectsOn: boolean): NavEntry[] {
   const allowed = (access: string | undefined) => !access || (access === "admin" ? isOrgAdmin(session.role) : can(session, access, "view"));
   return items
+    .filter((item) => projectsOn || item.href !== "/projects")
     .map((original) => {
       // With Track COGS off no stock is kept, so the Inventory menu is just the list of items. Purchases look the same either way.
       const item = !trackInventory && original.href === "/inventory" ? { ...original, label: "Items" } : original;
@@ -252,11 +257,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const user = await requireUserSession();
   // Independent reads, so run them together. (getActiveFiscalYear never writes — fiscal years are
   // only created explicitly in Settings — so listFiscalYears can't race an auto-create.)
-  const [orgs, notices, inventoryOpeningDate, trackInventory, activeFiscalYear, fiscalYearsList, cookieStore] = await Promise.all([
+  const [orgs, notices, inventoryOpeningDate, trackInventory, projectsOn, activeFiscalYear, fiscalYearsList, cookieStore] = await Promise.all([
     listActiveMemberships(user.id),
     listAddNotices(user.id),
     getOpeningDate(session.tenantId),
     getTrackInventory(session.tenantId),
+    projectsEnabled(session.tenantId),
     getActiveFiscalYear(session.tenantId),
     listFiscalYears(session.tenantId),
     cookies(),
@@ -270,7 +276,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <AppShell
       initialCollapsed={sidebarCollapsed}
       brand={<Logo tone="dark" className="text-[var(--sidebar-text-active)]" />}
-      nav={<AppNav items={visibleNav(NAV, session, trackInventory)} />}
+      nav={<AppNav items={visibleNav(NAV, session, trackInventory, projectsOn)} />}
       topLeft={
         <>
           <OrgSwitcher

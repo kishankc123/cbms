@@ -5,12 +5,13 @@ import { useRouter } from "next/navigation";
 import { createManualJournalEntry } from "./actions";
 import { useProblem, type FieldRules } from "@/components/problem-dialog";
 import { DatePicker } from "@/components/calendar/date-picker";
+import { useProjectChoices } from "@/components/project-select";
 import { todayIso } from "@/lib/calendar";
 
 import { AmountInput } from "@/components/ui/amount-input";
-type Account = { id: string; code: string; name: string };
+type Account = { id: string; code: string; name: string; category?: string };
 
-const EMPTY_ROW = { accountId: "", debitAmount: "", creditAmount: "" };
+const EMPTY_ROW = { accountId: "", debitAmount: "", creditAmount: "", projectId: "" };
 const cents = (n: number) => Math.round(n * 100);
 
 // Which field a message from the server is about, so the cursor can be put there after the message is read.
@@ -26,6 +27,10 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
   const [description, setDescription] = useState("");
   const [rows, setRows] = useState([{ ...EMPTY_ROW }, { ...EMPTY_ROW }]);
   const [busy, setBusy] = useState(false);
+  // The Project column appears only when the organization uses projects. A line can carry one only if it is an income or expense line.
+  const projectChoices = useProjectChoices();
+  const showProjects = Boolean(projectChoices && projectChoices.length > 0);
+  const takesProject = (accountId: string) => ["income", "expense"].includes(accounts.find((a) => a.id === accountId)?.category ?? "");
   // Problems are shown in a dialog that says why; closing it puts the cursor in the field that needs attention.
   const { reportError, report, dialog } = useProblem();
   const [recorded, setRecorded] = useState<{ voucher: string; id: string; date: string } | null>(null);
@@ -49,7 +54,7 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
       const result = await createManualJournalEntry({
         entryDate,
         description,
-        lines: rows.map((r) => ({ accountId: r.accountId, debitAmount: parseFloat(r.debitAmount) || 0, creditAmount: parseFloat(r.creditAmount) || 0 })),
+        lines: rows.map((r) => ({ accountId: r.accountId, debitAmount: parseFloat(r.debitAmount) || 0, creditAmount: parseFloat(r.creditAmount) || 0, projectId: showProjects && takesProject(r.accountId) ? r.projectId || null : null })),
       });
       if (!result.ok) return report(result.error, SERVER_RULES.find(([re]) => re.test(result.error))?.[1] ?? '[data-field="description"]');
       setRecorded({ voucher: result.voucherNumber, id: result.entryId, date: result.entryDate });
@@ -87,6 +92,7 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
             <th className="pb-1 font-medium">Account</th>
             <th className="pb-1 font-medium w-32">Debit</th>
             <th className="pb-1 font-medium w-32">Credit</th>
+            {showProjects && <th className="pb-1 pl-2 font-medium w-44">Project</th>}
           </tr>
         </thead>
         <tbody>
@@ -105,9 +111,28 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
               <td className="py-1 pr-2">
                 <AmountInput bare aria-label={`Line ${i + 1} debit`} data-field={`debit${i}`} type="number" step="0.01" min="0" value={row.debitAmount} onChange={(e) => updateRow(i, "debitAmount", e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full" />
               </td>
-              <td className="py-1">
+              <td className="py-1 pr-2">
                 <AmountInput bare aria-label={`Line ${i + 1} credit`} type="number" step="0.01" min="0" value={row.creditAmount} onChange={(e) => updateRow(i, "creditAmount", e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full" />
               </td>
+              {showProjects && (
+                <td className="py-1 pl-2">
+                  <select
+                    aria-label={`Line ${i + 1} project`}
+                    value={takesProject(row.accountId) ? row.projectId : ""}
+                    disabled={!takesProject(row.accountId)}
+                    title={takesProject(row.accountId) ? undefined : "Only income and expense lines can belong to a project"}
+                    onChange={(e) => updateRow(i, "projectId", e.target.value)}
+                    className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full"
+                  >
+                    <option value="">No project</option>
+                    {projectChoices?.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

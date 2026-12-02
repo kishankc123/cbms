@@ -75,6 +75,7 @@ export function EditSingleInvoiceModal({
               customerId: data.customerId,
               billType: data.billType,
               revenueAccountId: data.revenueAccountId,
+              projectId: data.projectId,
               lines: data.lines,
               payments: data.payments,
               reconciled: data.reconciled,

@@ -60,6 +60,7 @@ export default async function RecurringExpensesPage() {
       priority: r.priority,
       expectedPaymentAccountId: r.expectedPaymentAccountId,
       expectedPaymentModeId: r.expectedPaymentModeId,
+      projectId: r.projectId,
       notes: r.notes,
     },
   }));

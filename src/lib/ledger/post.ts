@@ -9,6 +9,7 @@ import { assertBankPeriodOpen, assertEntriesNotCashReconciled } from "./reconcil
 import { assertEntriesVatOpen, assertVatOpenForEntry } from "@/lib/compliance/vat-lock";
 import { modeNamesForLines } from "@/lib/payment-modes";
 import { assertNotBeforeBooksStart } from "./books-start";
+import { tagLines } from "@/lib/projects/tags";
 
 import { todayIso } from "@/lib/calendar";
 export class UnbalancedEntryError extends Error {
@@ -26,6 +27,8 @@ export type PostLineInput = {
   description?: string;
   /** The payment mode of a cash/bank/wallet line, if one was picked. */
   paymentModeId?: string | null;
+  /** The project of this line (an income or expense line only). Left out, the line follows the entry's project; null means no project. */
+  projectId?: string | null;
 };
 
 export type PostJournalEntryInput = {
@@ -40,6 +43,8 @@ export type PostJournalEntryInput = {
   lines: PostLineInput[];
   /** Only for adding item details to a purchase already counted in a filed VAT return: its VAT and value are kept exactly as filed. */
   vatLockBypass?: boolean;
+  /** The project this entry is a cost or revenue of: it goes on the entry's income and expense lines. */
+  projectId?: string | null;
 };
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -108,6 +113,7 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
   await assertBankPeriodOpen(input.tenantId, input.entryDate, input.lines.map((l) => l.accountId));
   if (!input.vatLockBypass) await assertVatOpenForEntry(input.tenantId, input.entryDate, input.sourceType, input.lines.map((l) => l.accountId), "post");
   const modeNames = await modeNamesForLines(input.tenantId, input.lines);
+  const projectTags = await tagLines(input.tenantId, input.lines, input.projectId);
   const fiscalYearId = await resolveFiscalYearId(input.tenantId, input.entryDate);
 
   const posted = await db.transaction(async (tx) => {
@@ -126,7 +132,7 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
       .returning();
 
     await tx.insert(journalLines).values(
-      input.lines.map((l) => ({
+      input.lines.map((l, i) => ({
         journalEntryId: entry.id,
         accountId: l.accountId,
         debitAmount: (l.debitAmount ?? 0).toFixed(2),
@@ -134,6 +140,7 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
         description: l.description,
         paymentModeId: l.paymentModeId || null,
         paymentModeName: l.paymentModeId ? modeNames.get(l.paymentModeId) ?? null : null,
+        projectId: projectTags[i],
       }))
     );
 
@@ -226,6 +233,8 @@ export async function reverseJournalEntry(
         description: l.description ? `Reversal: ${l.description}` : "Reversal",
         paymentModeId: l.paymentModeId,
         paymentModeName: l.paymentModeName,
+        // The undo carries the project too, so the project's totals net out with the entry.
+        projectId: l.projectId,
       }))
     );
 

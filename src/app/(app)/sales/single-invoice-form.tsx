@@ -15,6 +15,7 @@ import { D } from "@/components/calendar/date-text";
 import { useSalesView } from "./sales-view-tabs";
 import { DraftBanner, useDraft } from "@/components/use-draft";
 import { RevenueAccountSelect } from "@/components/revenue-account-select";
+import { ProjectSelect } from "@/components/project-select";
 
 import { DatePicker } from "@/components/calendar/date-picker";
 import { todayIso } from "@/lib/calendar";
@@ -64,6 +65,7 @@ export type InitialSingleInvoice = {
   customerId: string;
   billType: SalesBillType;
   revenueAccountId?: string | null;
+  projectId?: string | null;
   lines: { itemId: string | null; description: string; rate: number; quantity: number; discount: number }[];
   payments: PaymentLine[];
   /** A line of it was matched to a bank statement or ticked in a cash reconciliation: its date, items and payments are locked. */
@@ -136,6 +138,7 @@ export function SingleInvoiceForm({
   const [customerId, setCustomerId] = useState(initial?.customerId ?? "");
   const [billType, setBillType] = useState<SalesBillType>(initial?.billType ?? "taxable");
   const [revenueAccountId, setRevenueAccountId] = useState(initial?.revenueAccountId ?? "");
+  const [projectId, setProjectId] = useState(initial?.projectId ?? "");
   // Reconciled: the date, bill type, items and payments are locked; the customer, revenue account, invoice number and due date can still change, with a reason when the books move.
   const lockedRecon = Boolean(initial?.reconciled);
   const [changeReason, setChangeReason] = useState("");
@@ -282,6 +285,7 @@ export function SingleInvoiceForm({
         customerId,
         billType,
         revenueAccountId: revenueAccountId || null,
+        projectId: projectId || null,
         lines: lines.filter(isLineComplete).map((l) => ({
           itemId: typed ? null : l.itemId || null,
           description: l.description.trim(),
@@ -408,6 +412,7 @@ export function SingleInvoiceForm({
             <label className="block text-xs text-gray-500 mb-1">Revenue Account (optional)</label>
             <RevenueAccountSelect value={revenueAccountId} onChange={setRevenueAccountId} className={inputCls} blankLabel={typed ? "Sales Revenue" : "Item's account, else Sales Revenue"} />
           </div>
+          <ProjectSelect value={projectId} onChange={setProjectId} disabled={lockedRecon} hint={lockedRecon ? "The project can't be changed once the invoice has been reconciled." : undefined} />
           {lockedRecon && (
             <div className="sm:col-span-5">
               <label className="block text-xs text-gray-500 mb-1">Reason for the change</label>

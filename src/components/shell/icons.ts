@@ -1,4 +1,4 @@
-import { ArrowLeftRight, BookOpen, Boxes, Building2, ChartColumn, CreditCard, FileSearch, Landmark, LayoutGrid, ListTree, Mail, Receipt, Settings, ShieldCheck, ShoppingCart, Truck, Undo2, Users, Wallet, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, BookOpen, Boxes, Building2, ChartColumn, CreditCard, FileSearch, FolderKanban, Landmark, LayoutGrid, ListTree, Mail, Receipt, Settings, ShieldCheck, ShoppingCart, Truck, Undo2, Users, Wallet, type LucideIcon } from "lucide-react";
 
 // One icon for each top-level module, chosen to match its word. Navigation data names its icon with one of these keys,
 // because a server component can hand a client component a string but not a component.
@@ -11,6 +11,7 @@ export const NAV_ICONS = {
   purchases: ShoppingCart,
   suppliers: Truck,
   expenses: CreditCard,
+  projects: FolderKanban,
   payments: ArrowLeftRight,
   inventory: Boxes,
   assets: Building2,

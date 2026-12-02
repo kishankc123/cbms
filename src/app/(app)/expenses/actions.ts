@@ -17,6 +17,7 @@ import { getCashLock, type CashLockInfo } from "@/lib/ledger/cash-reconcile";
 import { isOrgAdmin } from "@/lib/roles";
 import { expenseDetail, type DocumentDetailView } from "@/lib/ledger/document-detail";
 import { assertPeriodOpen } from "@/lib/compliance/period-lock";
+import { resolveProjectTag } from "@/lib/projects/tags";
 
 import { getOrCreateExpensePayableAccount, expenseSupplierAccountId } from "@/lib/ledger/expense-accounts";
 import { withPaymentNumber } from "@/lib/payment-number";
@@ -106,6 +107,7 @@ export async function getExpenseForEdit(expenseId: string): Promise<ExpenseEditD
     tdsAmount: Number(expense.tdsAmount),
     otherTaxAmount: Number(expense.otherTaxAmount),
     payments,
+    projectId: expense.projectId,
     detailsOnly,
     reconciled,
     laterPayments,
@@ -133,6 +135,8 @@ export async function updateExpense(input: UpdateExpenseInput) {
   await validateExpenseInput(session.tenantId, input, input.expenseId);
   const totals = computeExpenseTotals(input);
   assertSupplierIfUnpaid(input.vendorId, totals);
+  // Checked before anything is reversed, like the rest.
+  const projectId = await resolveProjectTag(session.tenantId, input.projectId, existing.projectId);
   // Both the new date and today (the reversal's date) must be open — checked before anything is reversed, so a
   // closed period can't leave the expense half-edited.
   await assertPeriodOpen(session.tenantId, input.expenseDate);
@@ -167,6 +171,7 @@ export async function updateExpense(input: UpdateExpenseInput) {
       amountPayable: totals.amountPayable.toFixed(2),
       amountPaid: totals.paid.toFixed(2),
       status: totals.status,
+      projectId,
     })
     .where(eq(expenses.id, input.expenseId));
 
@@ -180,6 +185,7 @@ export async function updateExpense(input: UpdateExpenseInput) {
     memo: `Expense ${existing.expenseNumber} (edited)`,
     createdBy: session.userId,
     lines,
+    projectId,
   });
 
   revalidatePath("/expenses");

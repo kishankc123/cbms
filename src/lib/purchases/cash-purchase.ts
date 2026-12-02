@@ -12,6 +12,7 @@ import { nextFreeInvoiceNumber } from "@/lib/sales/invoice-numbering";
 import { resettleParty } from "@/lib/ledger/party-settlement";
 import { assertBillNumberFree, discardBill, insertEmbeddedSupplierPayment } from "@/lib/purchases/bill-records";
 import { lineVatRate, type LineTreatment } from "@/lib/purchases/vat-lines";
+import { resolveProjectTag } from "@/lib/projects/tags";
 
 // A Consumable purchase: one bill with one or more lines, booked to purchase categories. The rules and the writer live
 // here so the Add New form, the edit form and Import Purchases all post the same way. Kept out of the "use server" action
@@ -37,6 +38,8 @@ export type CashPurchaseInput = {
   billAvailable?: boolean;
   lines: CashPurchaseLine[];
   payments: CashPaymentLine[];
+  /** The project this bill is a cost of. Left out, a bill keeps the project it has; null means none. */
+  projectId?: string | null;
 };
 
 export function computeCashLine(line: CashPurchaseLine, vatRate: number) {
@@ -133,6 +136,7 @@ export async function createCashPurchaseCore(
 
   const prepared = await prepareCashPurchase(tenantId, input, { skipCategoryCheck: opts.pending });
   const vendorId = input.vendorId || null;
+  const projectId = await resolveProjectTag(tenantId, input.projectId);
 
   // Bills without a supplier number get AUTO-n, skipping any already used.
   let billNumber = input.billNumber.trim();
@@ -168,6 +172,7 @@ export async function createCashPurchaseCore(
       amountPaid: prepared.paid.toFixed(2),
       billAvailable: input.billAvailable ?? null,
       importId: opts.importId ?? null,
+      projectId,
     })
     .returning();
 
@@ -181,6 +186,7 @@ export async function createCashPurchaseCore(
       memo: opts.pending ? `Stockable purchase ${billNumber} (item details to come)` : `${opts.stockable ? "Stockable" : "Consumable"} purchase ${billNumber}`,
       createdBy: userId,
       lines: cashPurchaseEntryLines(prepared.computed, prepared.tax, taxReceivableId, billNumber, input.payments, payable),
+      projectId,
     });
     if (prepared.paid > 0) {
       const paymentLines = input.payments.filter((p) => p.accountId && p.amount > 0);

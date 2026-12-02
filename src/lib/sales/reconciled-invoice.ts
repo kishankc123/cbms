@@ -116,6 +116,8 @@ export async function changeReconciledSalesInvoice(tenantId: string, userId: str
       memo: `Invoice ${existing.invoiceNumber} — changed after reconciliation: ${reason}`,
       anchorDate: existing.invoiceDate,
       lines: voucherLines,
+      // A move between revenue accounts keeps the invoice's project.
+      projectId: existing.projectId,
     });
   }
 

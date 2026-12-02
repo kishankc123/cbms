@@ -9,6 +9,7 @@ import { useCalendar } from "@/components/calendar/calendar-provider";
 import { useWithAdded } from "@/components/quick-add/use-with-added";
 import { SupplierSelect } from "@/components/quick-add/pickers";
 import { PaymentModeSelect } from "@/components/payment-mode-select";
+import { ProjectSelect } from "@/components/project-select";
 import { todayIso } from "@/lib/calendar";
 import { previewNextOccurrence, type RecurringFrequency, type RecognitionRule, type DueRule, type RecurringPriority } from "@/lib/recurring-expenses/schedule";
 import { createRecurringExpense, updateRecurringExpense, previewRecurringStartChange } from "./actions";
@@ -40,6 +41,7 @@ export type InitialRecurringExpense = {
   expectedPaymentAccountId: string | null;
   expectedPaymentModeId: string | null;
   notes: string | null;
+  projectId?: string | null;
 };
 
 const FREQUENCIES: { value: RecurringFrequency; label: string }[] = [
@@ -105,6 +107,7 @@ export function RecurringExpenseFormModal({
   const [expenseName, setExpenseName] = useState(initial?.expenseName ?? "");
   const [expenseAccountId, setExpenseAccountId] = useState(initial?.expenseAccountId ?? "");
   const [vendorId, setVendorId] = useState(initial?.vendorId ?? "");
+  const [projectId, setProjectId] = useState(initial?.projectId ?? "");
   const [payeeName, setPayeeName] = useState(initial?.payeeName ?? "");
   const [amount, setAmount] = useState(initial?.amount ?? "");
 
@@ -211,6 +214,7 @@ export function RecurringExpenseFormModal({
         expectedPaymentAccountId: expectedPaymentAccountId || null,
         expectedPaymentModeId: expectedPaymentAccountId ? expectedPaymentModeId || null : null,
         notes: notes.trim() || null,
+        projectId: projectId || null,
       };
     }
   }
@@ -296,6 +300,7 @@ export function RecurringExpenseFormModal({
               <label className={labelClass}>Payable To (no supplier record)</label>
               <input value={payeeName} onChange={(e) => setPayeeName(e.target.value)} placeholder="e.g. ABC Properties" className={inputClass} disabled={Boolean(vendorId)} />
             </div>
+            <ProjectSelect className="col-span-2" value={projectId} onChange={setProjectId} hint="Each expense this creates from now on is a cost of this project. Expenses already created keep theirs." />
           </div>
         </section>
 

@@ -45,7 +45,7 @@ export function linesFromNet(net: Map<string, number>, description: string): Pos
 }
 
 /** Posts the voucher on the document's own day when that period is open, otherwise today, and returns its id. */
-export async function postReclass(args: { tenantId: string; userId: string; sourceId: string; referenceNumber: string; memo: string; anchorDate: string; lines: PostLineInput[] }): Promise<string> {
+export async function postReclass(args: { tenantId: string; userId: string; sourceId: string; referenceNumber: string; memo: string; anchorDate: string; lines: PostLineInput[]; /** The document's project: a move between revenue or cost accounts keeps it. */ projectId?: string | null }): Promise<string> {
   const entryDate = await reversalDateFor(args.tenantId, args.anchorDate, args.lines.map((l) => l.accountId));
   await assertPeriodOpen(args.tenantId, entryDate);
   const entry = await postJournalEntry({
@@ -57,6 +57,7 @@ export async function postReclass(args: { tenantId: string; userId: string; sour
     memo: args.memo,
     createdBy: args.userId,
     lines: args.lines,
+    projectId: args.projectId,
   });
   return entry.id;
 }

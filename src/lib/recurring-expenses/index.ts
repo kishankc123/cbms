@@ -4,6 +4,7 @@ import { recurringExpenses } from "@/db/schema";
 import { getExpenseCategoryAccounts } from "@/lib/ledger/expense-accounts";
 import { assertSupplierOwned, assertCashBankAccounts } from "@/lib/ledger/account-guards";
 import { resolvePaymentMode } from "@/lib/payment-modes";
+import { resolveProjectTag } from "@/lib/projects/tags";
 import { applyStartChange, newEffectiveFrom } from "./start-change";
 import { ensureRecurringPayableAccountId, renameRecurringPayableAccount } from "./payable-account";
 import { intervalMonthsFor, type RecurringFrequency, type RecognitionRule, type DueRule, type RecurringPriority } from "./schedule";
@@ -38,6 +39,8 @@ export type RecurringExpenseInput = {
   /** The mode expected with that account (Cash, Cheque, ...). Planning only. */
   expectedPaymentModeId?: string | null;
   notes: string | null;
+  /** The project each occurrence is a cost of. Left out, the recurring expense keeps the project it has; null means none. Only occurrences not yet booked follow a change. */
+  projectId?: string | null;
 };
 
 async function validateRecurringExpenseInput(tenantId: string, input: RecurringExpenseInput) {
@@ -85,6 +88,7 @@ export async function getRecurringExpenseById(tenantId: string, id: string) {
 export async function createRecurringExpense(tenantId: string, userId: string, input: RecurringExpenseInput) {
   await validateRecurringExpenseInput(tenantId, input);
   const mode = await expectedMode(tenantId, input);
+  const projectId = await resolveProjectTag(tenantId, input.projectId);
   const [row] = await db
     .insert(recurringExpenses)
     .values({
@@ -108,6 +112,7 @@ export async function createRecurringExpense(tenantId: string, userId: string, i
       expectedPaymentModeId: mode.paymentModeId,
       expectedPaymentModeName: mode.paymentModeName,
       notes: input.notes?.trim() || null,
+      projectId,
       createdBy: userId,
     })
     .returning();
@@ -122,6 +127,7 @@ export async function updateRecurringExpense(tenantId: string, userId: string, i
   if (!existing) throw new Error("Recurring expense not found");
   await validateRecurringExpenseInput(tenantId, input);
   const mode = await expectedMode(tenantId, input);
+  const projectId = await resolveProjectTag(tenantId, input.projectId, existing.projectId);
   // The schedule is built from the effective date, so a moved start date has to move it too (back: the earlier months are booked next run; forward: the earlier months drop).
   const effectiveFrom = newEffectiveFrom(existing, input.startDate);
   if (effectiveFrom > existing.effectiveFrom) await applyStartChange(tenantId, userId, id, effectiveFrom, voidInstanceIds);
@@ -148,6 +154,7 @@ export async function updateRecurringExpense(tenantId: string, userId: string, i
       expectedPaymentModeId: mode.paymentModeId,
       expectedPaymentModeName: mode.paymentModeName,
       notes: input.notes?.trim() || null,
+      projectId,
       updatedBy: userId,
       updatedAt: new Date(),
     })

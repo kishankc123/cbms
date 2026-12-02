@@ -12,6 +12,7 @@ import { evaluateAmountThresholdRules } from "@/lib/audit-rules";
 import { tdsHeadLookup } from "@/lib/ledger/tds-links";
 import { getOrCreateTdsHeadPayableAccount } from "@/lib/ledger/tds-payable-accounts";
 import { findShortExcessAccount, isExplainingExpense } from "@/lib/ledger/cash-short-excess";
+import { resolveProjectTag } from "@/lib/projects/tags";
 
 // An expense: the rules, the amounts and the ledger entry. They live here so the Add form, the edit form and Import Expenses
 // all post the same way. Kept out of the "use server" action file so these are plain helpers, not callable endpoints.
@@ -38,6 +39,8 @@ export type ExpenseInput = {
   tdsAmount: number;
   otherTaxAmount: number;
   payments: ExpensePaymentLine[];
+  /** The project this expense is a cost of. Left out, an expense keeps the project it has; null means none. */
+  projectId?: string | null;
 };
 
 /** The TDS heading a withheld amount belongs to: the one set on the category (or its group), kept so deposits and reports can be by heading. */
@@ -176,6 +179,7 @@ export async function createExpenseCore(
   const warnings = await evaluateAmountThresholdRules(tenantId, "expenses", totals.total);
 
   const payableAccountId = await expenseSupplierAccountId(tenantId, input.vendorId);
+  const projectId = await resolveProjectTag(tenantId, input.projectId);
 
   // The number is EXP-#### and unique per organization: pick the next free one, and if two people save at the
   // same instant the database's unique rule makes the loser pick again.
@@ -212,6 +216,7 @@ export async function createExpenseCore(
           amountPaid: totals.paid.toFixed(2),
           status: totals.status,
           importId: opts.importId ?? null,
+          projectId,
         })
         .returning();
     } catch (e) {
@@ -233,6 +238,7 @@ export async function createExpenseCore(
       memo: `Expense ${expenseNumber}`,
       createdBy: userId,
       lines,
+      projectId,
     });
   } catch (e) {
     await discardExpense(tenantId, expense.id, userId);

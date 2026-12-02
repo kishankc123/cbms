@@ -13,6 +13,7 @@ import { DraftBanner, useDraft } from "@/components/use-draft";
 import { getPaymentModeOptions } from "@/app/(app)/payment-mode-actions";
 import { buildInvoiceNumber } from "@/lib/invoice-number";
 import { RevenueAccountSelect } from "@/components/revenue-account-select";
+import { useProjectChoices } from "@/components/project-select";
 
 import { DatePicker } from "@/components/calendar/date-picker";
 import { todayIso } from "@/lib/calendar";
@@ -29,6 +30,8 @@ type Row = {
   discountAmount: string;
   billType: SalesBillType;
   revenueAccountId: string;
+  /** Drafts saved before projects existed have no project. */
+  projectId?: string;
   payments: PaymentLine[];
 };
 
@@ -36,7 +39,7 @@ const MIN_ROWS = 7;
 const DATE_FILL_AHEAD = 5;
 const fmt = (n: number) => n.toFixed(2);
 const today = () => todayIso();
-const emptyRow = (): Row => ({ invoiceDate: "", customerId: "", grossAmount: "", discountAmount: "0", billType: "taxable", revenueAccountId: "", payments: [] });
+const emptyRow = (): Row => ({ invoiceDate: "", customerId: "", grossAmount: "", discountAmount: "0", billType: "taxable", revenueAccountId: "", projectId: "", payments: [] });
 
 function computeRow(row: Row, vatRate: number) {
   const gross = parseFloat(row.grossAmount) || 0;
@@ -88,6 +91,8 @@ export function InvoiceForm({
 }) {
   const router = useRouter();
   const [customers, addCustomer] = useWithAdded(customersProp);
+  // The Project column appears only when the organization uses projects.
+  const projectChoices = useProjectChoices();
   const [rows, setRows] = useState<Row[]>(() => Array.from({ length: MIN_ROWS }, emptyRow));
   // What is typed is kept in this browser as it goes, and offered back after a reload or a lost connection. Invoice numbers are not part of
   // it (they are worked out from the next free number each time), so a restored draft never carries a number that has been used since.
@@ -200,6 +205,7 @@ export function InvoiceForm({
           discountAmount: parseFloat(r.discountAmount) || 0,
           billType: r.billType,
           revenueAccountId: r.revenueAccountId || null,
+          projectId: r.projectId || null,
           payments: r.payments,
         })),
       });
@@ -258,6 +264,7 @@ export function InvoiceForm({
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Customer</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Bill Type</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Revenue</th>
+                {projectChoices && projectChoices.length > 0 && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Project</th>}
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Gross Amount</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Taxable</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">VAT</th>
@@ -319,6 +326,18 @@ export function InvoiceForm({
                         blankLabel="Sales Revenue"
                       />
                     </td>
+                    {projectChoices && projectChoices.length > 0 && (
+                      <td className="px-1 py-1 text-center">
+                        <select aria-label={`Row ${i + 1} project`} value={row.projectId ?? ""} onChange={(e) => setRows((prev) => prev.map((x, idx) => (idx === i ? { ...x, projectId: e.target.value } : x)))} className={`mx-auto block w-36 ${cellInputCls}`}>
+                          <option value="">No project</option>
+                          {projectChoices.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                    )}
                     <td className="px-1 py-1 text-center">
                       <AmountInput bare
                         data-field={`gross${i}`}
