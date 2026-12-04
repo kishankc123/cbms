@@ -7,6 +7,7 @@ import { CustomerSelect } from "@/components/quick-add/pickers";
 import { useProblem } from "@/components/problem-dialog";
 import { recordSalesBatch, type SalesBillType } from "./actions";
 import { PaymentModal } from "./payment-modal";
+import { roundMoney, salesLineAmounts } from "@/lib/sales/line-amounts";
 import { ConfirmDialog } from "./confirm-dialog";
 import { SavedDialog } from "./saved-dialog";
 import { DraftBanner, useDraft } from "@/components/use-draft";
@@ -44,12 +45,9 @@ const emptyRow = (): Row => ({ invoiceDate: "", customerId: "", grossAmount: "",
 function computeRow(row: Row, vatRate: number) {
   const gross = parseFloat(row.grossAmount) || 0;
   const discount = parseFloat(row.discountAmount) || 0;
-  const taxable = Math.max(gross - discount, 0);
   // Zero-rated bills never carry VAT, regardless of the tenant's registered rate.
   const effectiveVatRate = row.billType === "taxable" ? vatRate : 0;
-  const vat = taxable * (effectiveVatRate / 100);
-  const total = taxable + vat;
-  return { gross, discount, taxable, vat, total };
+  return salesLineAmounts(gross, discount, effectiveVatRate);
 }
 
 function paymentTotal(row: Row) {
@@ -238,9 +236,9 @@ export function InvoiceForm({
   const computedRows = completeRows.map((r) => computeRow(r, vatRate));
   const totalInvoices = completeRows.length;
   const grossSales = computedRows.reduce((s, c) => s + c.gross, 0);
-  const taxableSales = computedRows.reduce((s, c) => s + c.taxable, 0);
-  const totalVat = computedRows.reduce((s, c) => s + c.vat, 0);
-  const grandTotal = computedRows.reduce((s, c) => s + c.total, 0);
+  const taxableSales = roundMoney(computedRows.reduce((s, c) => s + c.taxable, 0));
+  const totalVat = roundMoney(computedRows.reduce((s, c) => s + c.vat, 0));
+  const grandTotal = roundMoney(computedRows.reduce((s, c) => s + c.total, 0));
   const totalPaid = completeRows.reduce((s, r) => s + paymentTotal(r), 0);
   const totalOutstanding = Math.max(grandTotal - totalPaid, 0);
   // What was received, by payment mode (a line with no mode takes the mode its account is linked to).

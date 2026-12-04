@@ -9,6 +9,7 @@ import { LineDescription } from "@/components/line-description";
 import { useProblem, type FieldRules } from "@/components/problem-dialog";
 import { createSingleInvoice, updateSingleInvoice, updateReconciledSalesInvoice, type SalesBillType } from "./actions";
 import { PaymentModal } from "./payment-modal";
+import { roundMoney, salesLineAmounts } from "@/lib/sales/line-amounts";
 import { SavedScreen } from "@/components/saved-screen";
 import { Amount } from "@/components/ui/data-table";
 import { D } from "@/components/calendar/date-text";
@@ -44,11 +45,7 @@ function computeLine(line: LineRow, vatRate: number) {
   const rate = parseFloat(line.rate) || 0;
   const quantity = parseFloat(line.quantity) || 0;
   const discount = parseFloat(line.discount) || 0;
-  const gross = rate * quantity;
-  const taxable = Math.max(gross - discount, 0);
-  const vat = taxable * (vatRate / 100);
-  const total = taxable + vat;
-  return { gross, taxable, vat, total };
+  return salesLineAmounts(rate * quantity, discount, vatRate);
 }
 
 function isLineComplete(line: LineRow) {
@@ -249,10 +246,11 @@ export function SingleInvoiceForm({
   // Zero-rated bills never carry VAT, regardless of the tenant's registered rate.
   const effectiveVatRate = billType === "taxable" ? vatRate : 0;
   const computedLines = lines.map((l) => computeLine(l, effectiveVatRate));
-  const grandGross = computedLines.reduce((s, c) => s + c.gross, 0);
-  const grandTaxable = computedLines.reduce((s, c) => s + c.taxable, 0);
-  const grandVat = computedLines.reduce((s, c) => s + c.vat, 0);
-  const grandTotal = computedLines.reduce((s, c) => s + c.total, 0);
+  const grandGross = roundMoney(computedLines.reduce((s, c) => s + c.gross, 0));
+  const grandTaxable = roundMoney(computedLines.reduce((s, c) => s + c.taxable, 0));
+  const grandVat = roundMoney(computedLines.reduce((s, c) => s + c.vat, 0));
+  // As the server adds it up: taxable and VAT, each summed from rounded lines.
+  const grandTotal = roundMoney(grandTaxable + grandVat);
   const grandDiscount = lines.reduce((s, l) => s + (parseFloat(l.discount) || 0), 0);
   const paidTotal = payments.reduce((s, p) => s + p.amount, 0);
   const remaining = Math.max(grandTotal - paidTotal, 0);

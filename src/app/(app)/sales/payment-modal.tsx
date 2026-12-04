@@ -43,7 +43,7 @@ export function PaymentModal({
   const [lines, setLines] = useState<PaymentLine[]>(() =>
     initialLines && initialLines.length > 0
       ? initialLines.map((l) => ({ modeId: l.modeId ?? "", accountId: l.accountId, amount: String(l.amount) }))
-      : [{ modeId: "", accountId: firstSelectableId(cashBankAccounts), amount: "" }]
+      : [{ modeId: "", accountId: firstSelectableId(cashBankAccounts), amount: grandTotal > 0 ? grandTotal.toFixed(2) : "" }]
   );
   const [customerId, setCustomerId] = useState(initialCustomerId);
   const emptyLine = useCallback((): PaymentLine => ({ modeId: "", accountId: firstSelectableId(cashBankAccounts), amount: "" }), [cashBankAccounts]);
@@ -62,7 +62,7 @@ export function PaymentModal({
   }
 
   const totalEntered = [...lines, ...ledgerLines].reduce((s, l) => s + (parseFloat(l.amount) || 0), 0);
-  const difference = grandTotal - totalEntered;
+  const difference = Math.round((grandTotal - totalEntered) * 100) / 100;
   const mismatch = Math.abs(difference) > 0.004;
   const customerRequired = mismatch && !customerId;
   const selectedCustomer = allCustomers.find((c) => c.id === customerId);
