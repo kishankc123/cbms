@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { accounts } from "@/db/schema";
 import { requireTenantSession, can } from "@/lib/session";
 import { generalLedger } from "@/lib/ledger/reports";
+import { getCashBankAccounts } from "@/lib/ledger/cash-bank-accounts";
 import { validateADDate } from "@/lib/calendar";
 import { getFiscalRange, getActiveFiscalYear, fiscalYearDefaultRange } from "@/lib/fiscal";
 import { LedgerView } from "./ledger-view";
@@ -27,11 +28,19 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
   const span = clampToBooksStart({ from, to }, booksStart);
   from = span.from;
 
-  const list = await db
-    .select({ id: accounts.id, code: accounts.code, name: accounts.name, subCategory: accounts.subCategory })
-    .from(accounts)
-    .where(and(eq(accounts.tenantId, session.tenantId), eq(accounts.isActive, true)))
-    .orderBy(asc(accounts.code));
+  const [list, cashBankGroups] = await Promise.all([
+    db
+      .select({ id: accounts.id, code: accounts.code, name: accounts.name })
+      .from(accounts)
+      .where(and(eq(accounts.tenantId, session.tenantId), eq(accounts.isActive, true)))
+      .orderBy(asc(accounts.code)),
+    getCashBankAccounts(session.tenantId),
+  ]);
+  // A heading counts when it is Cash or Bank itself, or a linked account standing alone; the heading over a linked sub-account (say a wallet) does not.
+  const cashBankIds = cashBankGroups.flatMap((g) => [
+    ...(g.children.length === 0 || g.code === "1000" || g.code.startsWith("1010") ? [g.id] : []),
+    ...g.children.map((c) => c.id),
+  ]);
 
   const accountId = typeof sp.account === "string" && list.some((a) => a.id === sp.account) ? sp.account : null;
   const ledger = accountId
@@ -47,6 +56,7 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
       <BooksStartNote date={booksStart} calendar={session.calendar} clamped={span.clamped} beforeBooks={span.beforeBooks} />
       <LedgerView
         accounts={list}
+        cashBankIds={cashBankIds}
         accountId={accountId}
         from={from}
         to={to}

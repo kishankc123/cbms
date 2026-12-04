@@ -10,7 +10,7 @@ import { EntryPopup } from "@/components/ledger/entry-popup";
 import { ReversalTags, ReversedToggle } from "@/components/ledger/reversal-ui";
 import { visibleLedgerLines } from "@/lib/ledger/ledger-lines";
 
-type Account = { id: string; code: string; name: string; subCategory: string | null };
+type Account = { id: string; code: string; name: string };
 type Line = {
   entryId: string;
   isReversed: boolean;
@@ -24,12 +24,12 @@ type Line = {
   runningBalance: number;
 };
 
-const isCashOrBank = (a: Account) => /cash|bank/i.test(`${a.subCategory ?? ""} ${a.name}`);
 const fmt = (n: number) => n.toFixed(2);
 const csvCell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
 export function LedgerView({
   accounts,
+  cashBankIds,
   accountId,
   from,
   to,
@@ -37,6 +37,8 @@ export function LedgerView({
   ledger,
 }: {
   accounts: Account[];
+  /** The cash and bank accounts, as the payment screens know them: never guessed from the name. */
+  cashBankIds: string[];
   accountId: string | null;
   from: string;
   to: string;
@@ -83,8 +85,9 @@ export function LedgerView({
     URL.revokeObjectURL(url);
   }
 
-  const cashBank = accounts.filter(isCashOrBank);
-  const other = accounts.filter((a) => !isCashOrBank(a));
+  const cashBankSet = new Set(cashBankIds);
+  const cashBank = accounts.filter((a) => cashBankSet.has(a.id));
+  const other = accounts.filter((a) => !cashBankSet.has(a.id));
   const cols = dateColumnCount(mode);
   const totalDebit = shown?.lines.reduce((s, l) => s + l.debit, 0) ?? 0;
   const totalCredit = shown?.lines.reduce((s, l) => s + l.credit, 0) ?? 0;
