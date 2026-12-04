@@ -297,7 +297,7 @@ function EditModal({ data, onClose }: { data: AssetDetailData; onClose: () => vo
   const router = useRouter();
   const a = data.asset;
   const { report, dialog } = useProblem();
-  const retired = ["disposed", "sold", "written_off"].includes(a.status);
+  const retired = ["disposed", "sold", "written_off", "voided"].includes(a.status);
   const canEditDepreciation = !retired && !a.lastDepreciationDate;
 
   const [name, setName] = useState(a.name);
