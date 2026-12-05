@@ -12,7 +12,7 @@ describe("permission catalog", () => {
   });
 
   it("covers the modules the app checks", () => {
-    expect(PERMISSION_CATALOG.map((m) => m.key).sort()).toEqual(["assets", "audit", "bank_reconciliation", "chart_of_accounts", "compliance", "expenses", "inventory", "payments", "payroll", "purchases", "sales", "settings"]);
+    expect(PERMISSION_CATALOG.map((m) => m.key).sort()).toEqual(["assets", "audit", "bank_reconciliation", "chart_of_accounts", "compliance", "expenses", "inventory", "payments", "payroll", "projects", "purchases", "sales", "settings"]);
   });
 });
 
@@ -46,8 +46,11 @@ describe("standard roles", () => {
   });
 
   it("a summary counts the modules with any access", () => {
-    expect(accessSummary(defaultPermissionsFor("staff"))).toBe("6 of 12 modules");
-    expect(accessSummary(fullAccessPermissions())).toBe("12 of 12 modules");
+    expect(accessSummary(defaultPermissionsFor("staff"))).toBe("7 of 13 modules");
+    expect(accessSummary(fullAccessPermissions())).toBe("13 of 13 modules");
+    // A module the organization has not switched on is left out of both numbers.
+    expect(accessSummary(defaultPermissionsFor("staff"), ["projects"])).toBe("6 of 12 modules");
+    expect(accessSummary(fullAccessPermissions(), ["projects"])).toBe("12 of 12 modules");
   });
 });
 

@@ -10,7 +10,11 @@ import { ExportButtons } from "@/components/export-buttons";
 import { BackButton } from "@/components/ui/back-button";
 import { PageHeader } from "@/components/ui/page-header";
 import { ComparativeTable } from "./comparative-table";
-import { ComparePicker, ViewSelect } from "./pnl-controls";
+import { ComparePicker, ProjectFilter, ViewSelect } from "./pnl-controls";
+import { ProjectsPnlTable } from "./projects-table";
+import { projectsEnabled } from "@/lib/projects/tags";
+import { listProjects } from "@/lib/projects/projects";
+import { pnlByProject } from "@/lib/projects/pnl-by-project";
 
 const asIso = (v: string | string[] | undefined) => (typeof v === "string" && validateADDate(v) ? v : null);
 
@@ -20,6 +24,9 @@ export default async function ProfitAndLossPage({ searchParams }: { searchParams
   const sp = await searchParams;
   const comparative = sp.view === "comparative";
   const header = await loadReportHeader(session.tenantId);
+  // Project views are offered only to an organization that uses projects, and to people who may see them.
+  const projectList = can(session, "projects", "view") && (await projectsEnabled(session.tenantId)) ? await listProjects(session.tenantId) : [];
+  const projectViews = projectList.length > 0 ? [{ value: "projects", label: "By project" }] : undefined;
 
   const top = (
     <div className="flex items-center gap-3">
@@ -39,7 +46,7 @@ export default async function ProfitAndLossPage({ searchParams }: { searchParams
       <div className="space-y-4">
         {top}
         <div className="flex flex-wrap items-end gap-3 rounded-lg border border-line bg-surface p-3 print:hidden">
-          <ViewSelect view="comparative" />
+          <ViewSelect view="comparative" extra={projectViews} />
           <ComparePicker kind={kind} at={current.from} compare={compare} options={periodOptions(kind, session.calendar, today, current.from)} />
           <div className="ml-auto">
             <ExportButtons />
@@ -60,14 +67,40 @@ export default async function ProfitAndLossPage({ searchParams }: { searchParams
   const to = asIso(sp.to) ?? dflt.to;
   if (from > to) from = to;
 
-  const data = await comparativeProfitAndLoss(session.tenantId, { from, to });
+  if (sp.view === "projects" && projectViews) {
+    const table = await pnlByProject(session.tenantId, from, to);
+    return (
+      <div className="space-y-4">
+        {top}
+        <div className="print:hidden">
+          <ReportFilter from={from} to={to} fiscal={fiscal}>
+            <ViewSelect view="projects" extra={projectViews} />
+          </ReportFilter>
+        </div>
+        <div className="flex justify-end print:hidden">
+          <ExportButtons />
+        </div>
+        <ReportSheet>
+          <ReportHeader {...header} title="Profit & Loss by project" period={`${formatDate(from, session.calendar, "long")} – ${formatDate(to, session.calendar, "long")}`} />
+          <ProjectsPnlTable data={table} />
+          <ReportFooter />
+        </ReportSheet>
+      </div>
+    );
+  }
+
+  const wanted = typeof sp.project === "string" ? sp.project : "";
+  const project = wanted === "none" || projectList.some((p) => p.id === wanted) ? wanted : "";
+  const projectName = project === "none" ? "not assigned to a project" : projectList.find((p) => p.id === project)?.name ?? "";
+  const data = await comparativeProfitAndLoss(session.tenantId, { from, to }, undefined, { project });
 
   return (
     <div className="space-y-4">
       {top}
       <div className="print:hidden">
         <ReportFilter from={from} to={to} fiscal={fiscal}>
-          <ViewSelect view="standard" />
+          <ViewSelect view="standard" extra={projectViews} />
+          {projectViews && <ProjectFilter value={project} projects={projectList} />}
         </ReportFilter>
       </div>
       <div className="flex justify-end print:hidden">
@@ -75,7 +108,7 @@ export default async function ProfitAndLossPage({ searchParams }: { searchParams
       </div>
 
       <ReportSheet>
-        <ReportHeader {...header} title="Profit & Loss" period={`${formatDate(from, session.calendar, "long")} – ${formatDate(to, session.calendar, "long")}`} />
+        <ReportHeader {...header} title={projectName ? `Profit & Loss: ${projectName}` : "Profit & Loss"} period={`${formatDate(from, session.calendar, "long")} – ${formatDate(to, session.calendar, "long")}`} />
         <ComparativeTable data={data} range={{ from, to }} currentLabel="Amount" />
         <ReportFooter />
       </ReportSheet>

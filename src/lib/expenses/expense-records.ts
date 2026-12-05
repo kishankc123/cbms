@@ -12,6 +12,9 @@ import { evaluateAmountThresholdRules } from "@/lib/audit-rules";
 import { tdsHeadLookup } from "@/lib/ledger/tds-links";
 import { getOrCreateTdsHeadPayableAccount } from "@/lib/ledger/tds-payable-accounts";
 import { findShortExcessAccount, isExplainingExpense } from "@/lib/ledger/cash-short-excess";
+import { resolveProjectTag } from "@/lib/projects/tags";
+import { applySplitToLines, replaceSplits, resolveSplits } from "@/lib/projects/splits";
+import { splitProblem, type CostSplit } from "@/lib/projects/rules";
 
 // An expense: the rules, the amounts and the ledger entry. They live here so the Add form, the edit form and Import Expenses
 // all post the same way. Kept out of the "use server" action file so these are plain helpers, not callable endpoints.
@@ -38,6 +41,10 @@ export type ExpenseInput = {
   tdsAmount: number;
   otherTaxAmount: number;
   payments: ExpensePaymentLine[];
+  /** The project this expense is a cost of. Left out, an expense keeps the project it has; null means none. */
+  projectId?: string | null;
+  /** The cost shared between projects (by amount of the taxable amount, adding up to it). When given, it replaces the single project. Left out, an expense keeps how it is split. */
+  projectSplits?: CostSplit[] | null;
 };
 
 /** The TDS heading a withheld amount belongs to: the one set on the category (or its group), kept so deposits and reports can be by heading. */
@@ -150,6 +157,7 @@ export async function buildPostingLines(
 // A failed save must not leave an expense behind without its accounting.
 export async function discardExpense(tenantId: string, expenseId: string, userId: string) {
   await reverseAllActiveEntriesForSource(tenantId, expenseId, userId, "Rolled back — expense could not be saved").catch(() => {});
+  await replaceSplits(tenantId, expenseId, null).catch(() => {});
   await db.delete(expenses).where(eq(expenses.id, expenseId));
 }
 
@@ -176,6 +184,12 @@ export async function createExpenseCore(
   const warnings = await evaluateAmountThresholdRules(tenantId, "expenses", totals.total);
 
   const payableAccountId = await expenseSupplierAccountId(tenantId, input.vendorId);
+  const splits = input.projectSplits && input.projectSplits.length > 0 ? await resolveSplits(tenantId, input.projectSplits) : null;
+  if (splits) {
+    const problem = splitProblem(totals.subtotal, splits);
+    if (problem) throw new Error(problem);
+  }
+  const projectId = splits ? null : await resolveProjectTag(tenantId, input.projectId);
 
   // The number is EXP-#### and unique per organization: pick the next free one, and if two people save at the
   // same instant the database's unique rule makes the loser pick again.
@@ -212,6 +226,7 @@ export async function createExpenseCore(
           amountPaid: totals.paid.toFixed(2),
           status: totals.status,
           importId: opts.importId ?? null,
+          projectId,
         })
         .returning();
     } catch (e) {
@@ -223,7 +238,9 @@ export async function createExpenseCore(
   opts.takenNumbers?.add(expenseNumber);
 
   try {
-    const lines = await buildPostingLines(tenantId, expenseNumber, input.categoryAccountId, totals, input.payments, payableAccountId);
+    if (splits) await replaceSplits(tenantId, expense.id, splits);
+    const built = await buildPostingLines(tenantId, expenseNumber, input.categoryAccountId, totals, input.payments, payableAccountId);
+    const lines = splits ? applySplitToLines(built, input.categoryAccountId, splits) : built;
     await postJournalEntry({
       tenantId,
       entryDate: input.expenseDate,
@@ -233,6 +250,7 @@ export async function createExpenseCore(
       memo: `Expense ${expenseNumber}`,
       createdBy: userId,
       lines,
+      projectId,
     });
   } catch (e) {
     await discardExpense(tenantId, expense.id, userId);

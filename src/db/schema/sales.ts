@@ -1,6 +1,7 @@
 import { pgTable, uuid, text, timestamp, date, numeric, integer, jsonb, pgEnum, uniqueIndex, index } from "drizzle-orm/pg-core";
 import { tenants, users } from "./tenancy";
 import { accounts } from "./accounts";
+import { projects } from "./projects";
 
 export const invoiceStatusEnum = pgEnum("invoice_status", [
   "draft",
@@ -46,6 +47,8 @@ export type LineItem = {
   unitPrice: number;
   discount?: number;
   taxRate: number;
+  /** A project of this line's own; blank, the line follows the invoice's project. */
+  projectId?: string | null;
 };
 
 /** One file imported through Sales > Import Sales: what it brought in, so the whole import can be reviewed or undone together. */
@@ -107,6 +110,8 @@ export const salesInvoices = pgTable("sales_invoices", {
   importId: uuid("import_id").references(() => salesImports.id),
   /** The revenue account the whole invoice was booked to, when one was chosen (blank: each line's item account, else Sales Revenue). */
   revenueAccountId: uuid("revenue_account_id").references(() => accounts.id),
+  /** The project this sale belongs to, when project accounting is used. */
+  projectId: uuid("project_id").references(() => projects.id),
 }, (t) => [index("sales_invoices_tenant_due").on(t.tenantId, t.dueDate)]);
 
 // A sales return (issued to the customer as a debit note): goods sent back or a price

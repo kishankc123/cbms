@@ -5,7 +5,10 @@ import { can, requireTenantSession } from "@/lib/session";
 import { INVOICE_NUMBER_FORMATS, buildInvoiceNumber } from "@/lib/invoice-number";
 import { updateCalendarSystem, updateOtherSettings, updatePaymentNumbering } from "../actions";
 import { getInventorySettings } from "@/lib/inventory/stock";
+import { isOrgAdmin } from "@/lib/roles";
+import { projectsEnabled } from "@/lib/projects/tags";
 import { TrackInventorySetting } from "./track-inventory-setting";
+import { ProjectAccountingSetting } from "./project-accounting-setting";
 import { ReadOnlyNotice, SettingsHeader, SettingsSection, settingsButton, settingsCard, settingsInput, settingsLabel } from "../ui";
 
 export default async function GeneralSettingsPage() {
@@ -16,6 +19,7 @@ export default async function GeneralSettingsPage() {
   if (!tenant) return <p className="text-sm text-gray-500">Tenant not found.</p>;
 
   const inventory = await getInventorySettings(session.tenantId);
+  const projectsOn = await projectsEnabled(session.tenantId);
 
   const save = canEdit && (
     <button type="submit" className={settingsButton}>
@@ -50,6 +54,10 @@ export default async function GeneralSettingsPage() {
 
       <SettingsSection title="Inventory and cost of goods sold">
         <TrackInventorySetting track={inventory.trackInventory} canEdit={canEdit} stockLosses={inventory.overviewStockLossesInCogs} />
+      </SettingsSection>
+
+      <SettingsSection title="Project accounting">
+        <ProjectAccountingSetting enabled={projectsOn} canChange={isOrgAdmin(session.role)} />
       </SettingsSection>
 
       <SettingsSection title="Invoice numbering">

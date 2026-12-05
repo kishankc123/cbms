@@ -24,3 +24,4 @@ export * from "./cheques";
 export * from "./tax-depreciation";
 export * from "./supplier-reconciliation";
 export * from "./cash-reconciliation";
+export * from "./projects";

@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   pgTable,
   uuid,
@@ -16,6 +17,7 @@ import { tenants } from "./tenancy";
 import { paymentModes } from "./payment-modes";
 import { accounts } from "./accounts";
 import { fiscalYears } from "./fiscal";
+import { projects } from "./projects";
 
 export const journalSourceTypeEnum = pgEnum("journal_source_type", [
   "sale",
@@ -86,10 +88,13 @@ export const journalLines = pgTable("journal_lines", {
   // if the mode is renamed or deleted. Blank on everything posted before modes existed.
   paymentModeId: uuid("payment_mode_id").references(() => paymentModes.id, { onDelete: "set null" }),
   paymentModeName: text("payment_mode_name"),
+  // The project this cost or revenue belongs to, when project accounting is used. Only income and expense lines carry one in practice; a reversal copies it.
+  projectId: uuid("project_id").references(() => projects.id),
 }, (t) => [
   // A balance or movement for some accounts, and every line of an entry.
   index("journal_lines_account").on(t.accountId),
   index("journal_lines_entry").on(t.journalEntryId),
+  index("journal_lines_project").on(t.projectId).where(sql`${t.projectId} is not null`),
 ]);
 
 /** A cash count from the Daybook: the notes someone counted in a cash account at the end of a day, against what the books say. It posts nothing; the books are not changed by it. */

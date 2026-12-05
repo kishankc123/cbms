@@ -1,6 +1,7 @@
 import { pgTable, uuid, text, timestamp, date, numeric, integer, jsonb, pgEnum, uniqueIndex, index, boolean } from "drizzle-orm/pg-core";
 import { tenants, users } from "./tenancy";
 import { accounts } from "./accounts";
+import { projects } from "./projects";
 
 export const billStatusEnum = pgEnum("bill_status", [
   "draft",
@@ -31,6 +32,8 @@ export type PurchaseLineItem = {
   discount: number;
   // On a VAT bill: whether the line carries VAT. Missing means taxable. Only written when it is zero-rated or exempt.
   taxTreatment?: "taxable" | "zero_rated" | "exempt";
+  /** A project of this line's own; blank, the line follows the bill's project. */
+  projectId?: string | null;
 };
 
 export const vendors = pgTable("vendors", {
@@ -111,6 +114,8 @@ export const purchaseBills = pgTable("purchase_bills", {
   pendingExemptAmount: numeric("pending_exempt_amount", { precision: 18, scale: 2 }).notNull().default("0"),
   /** Set when the bill came in through Import Purchases. */
   importId: uuid("import_id").references(() => purchaseImports.id),
+  /** The project this bill is a cost of, when project accounting is used. */
+  projectId: uuid("project_id").references(() => projects.id),
 }, (t) => [index("purchase_bills_tenant_due").on(t.tenantId, t.dueDate)]);
 
 // A purchase return (credit note for the supplier): goods sent back to them. Mirrors a stockable

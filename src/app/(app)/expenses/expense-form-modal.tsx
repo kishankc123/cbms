@@ -7,12 +7,14 @@ import { okToChange } from "../suppliers/reconcile/confirm-change";
 import { explainShortageAction } from "../bank-reconciliation/cash-actions";
 import { CashLockBanner } from "@/components/cash-lock-banner";
 import type { CashLockInfo } from "@/lib/ledger/cash-reconcile";
+import { checkProjectBudget } from "@/app/(app)/projects/actions";
 import { createExpense, getTdsRateOn, suggestExpense, updateExpense, updateExpenseDetails, updateReconciledExpense, type ExpenseInput, type ExpenseTaxTreatment, type ExpenseBillType } from "./actions";
 import type { ExpenseSuggestion } from "@/lib/expenses/suggestion-rules";
 import { D } from "@/components/calendar/date-text";
 import { useWithAdded } from "@/components/quick-add/use-with-added";
 import { SupplierSelect } from "@/components/quick-add/pickers";
 import { BillAvailableToggle } from "@/components/bill-available-toggle";
+import { ProjectSplitField, rowsFromSplits, splitRowsProblem, splitsFromRows, type SplitRow } from "@/components/project-split";
 import { useProblem } from "@/components/problem-dialog";
 import { InvoicePaymentModal } from "../purchases/invoice-payment-modal";
 
@@ -116,6 +118,9 @@ function ExpenseForm({
   const [expenseDate, setExpenseDate] = useState(initial?.expenseDate ?? prefill?.expenseDate ?? carry?.expenseDate ?? today());
   const [categoryAccountId, setCategoryAccountId] = useState(initial?.categoryAccountId ?? "");
   const [vendorId, setVendorId] = useState(initial?.vendorId ?? prefill?.vendorId ?? "");
+  const [projectId, setProjectId] = useState(initial?.projectId ?? "");
+  // The cost shared between projects, when it is (null: one project, or none).
+  const [splitRows, setSplitRows] = useState<SplitRow[] | null>(rowsFromSplits(initial?.projectSplits));
   const [description, setDescription] = useState(initial?.description ?? prefill?.description ?? "");
   const [invoiceNumber, setInvoiceNumber] = useState(initial?.invoiceNumber ?? prefill?.invoiceNumber ?? "");
   const [invoiceDate, setInvoiceDate] = useState(initial?.invoiceDate ?? "");
@@ -254,6 +259,12 @@ function ExpenseForm({
 
   async function performSave() {
     if (initial && !(await okToChange(ask, "expense", initial.expenseId))) return;
+    // A cost that would take a project past its budget is asked about first (it never blocks).
+    if (!explain && !locked && categoryAccountId) {
+      const items = splitRows ? splitsFromRows(splitRows).filter((p) => p.projectId).map((p) => ({ projectId: p.projectId as string, accountId: categoryAccountId, amount: p.amount })) : projectId ? [{ projectId, accountId: categoryAccountId, amount: subtotal }] : [];
+      const warnings = items.length > 0 ? await checkProjectBudget({ items, excludeSourceId: initial?.expenseId ?? null }).catch(() => []) : [];
+      if (warnings.length > 0 && !(await ask(`${warnings.join(" ")} Save anyway?`, { confirmLabel: "Save anyway" }))) return;
+    }
     setSaving(true);
     try {
       const payload: ExpenseInput = {
@@ -272,6 +283,8 @@ function ExpenseForm({
         tdsAmount: tds,
         otherTaxAmount: otherTax,
         payments: explain ? [] : payments,
+        projectId: splitRows ? null : projectId || null,
+        projectSplits: splitRows ? splitsFromRows(splitRows) : null,
       };
 
       if (initial && locked) {
@@ -484,6 +497,7 @@ function ExpenseForm({
                   <SupplierSelect value={vendorId} options={vendors} onChange={(id) => setVendorId(id)} onAdded={addVendor} disabled={supplierLocked} className={`${controlClass} w-full bg-surface text-left`} />
                 </div>
               </div>
+              <ProjectSplitField projectId={projectId} onProjectId={setProjectId} rows={splitRows} onRows={setSplitRows} total={subtotal} disabled={locked} hint={locked ? "The project can't be changed here once payments were recorded against the expense in Payments, or it was reconciled. Use Projects > Assign entries to move it." : undefined} />
               {reconciled && (
                 <Field label="Reason for the change">
                   <Input value={changeReason} onChange={(e) => setChangeReason(e.target.value)} placeholder="Needed if you change the category or supplier" />

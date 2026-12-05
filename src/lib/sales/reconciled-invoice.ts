@@ -81,6 +81,7 @@ export async function changeReconciledSalesInvoice(tenantId: string, userId: str
     if (delta !== 0) net.set(id, round2((net.get(id) ?? 0) - delta));
   }
   const revenueMoves = net.size > 0;
+  if (revenueMoves && stored.some((l) => l.projectId)) throw new Error("This invoice has lines on different projects, so its revenue account can't change after reconciliation. The customer and details can.");
 
   // Moving the customer: the invoice and what was paid on it leave one account and enter the other.
   let arOld: string | null = null;
@@ -116,6 +117,8 @@ export async function changeReconciledSalesInvoice(tenantId: string, userId: str
       memo: `Invoice ${existing.invoiceNumber} — changed after reconciliation: ${reason}`,
       anchorDate: existing.invoiceDate,
       lines: voucherLines,
+      // A move between revenue accounts keeps the invoice's project.
+      projectId: existing.projectId,
     });
   }
 

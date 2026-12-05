@@ -3,6 +3,7 @@ import { pgTable, uuid, text, timestamp, date, numeric, integer, jsonb, pgEnum, 
 import { tenants, users } from "./tenancy";
 import { accounts } from "./accounts";
 import { vendors, billTypeEnum } from "./purchases";
+import { projects } from "./projects";
 
 export const expenseStatusEnum = pgEnum("expense_status", ["unpaid", "partially_paid", "paid", "void"]);
 
@@ -73,5 +74,7 @@ export const expenses = pgTable("expenses", {
   payableAccountId: uuid("payable_account_id").references(() => accounts.id),
   /** Set when the expense came in through Import Expenses. */
   importId: uuid("import_id").references(() => expenseImports.id),
+  /** The project this expense is a cost of, when project accounting is used. */
+  projectId: uuid("project_id").references(() => projects.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("expenses_tenant_number").on(t.tenantId, t.expenseNumber), index("expenses_tenant_due").on(t.tenantId, t.dueDate), index("expenses_tenant_description").on(t.tenantId, sql`lower(${t.description}) text_pattern_ops`)]);

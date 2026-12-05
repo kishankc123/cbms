@@ -81,6 +81,7 @@ export async function moveExpensePayables(opts: { tenantId?: string; apply: bool
       creditAmount: Number(l.creditAmount) > 0 ? Number(l.creditAmount) : undefined,
       description: l.description ?? undefined,
       paymentModeId: l.paymentModeId,
+      projectId: l.projectId,
     }));
     const by = opts.userId ?? entry.createdBy;
     await reverseJournalEntry(r.tenantId, entry.id, by, `Unpaid part of expense ${r.number} moved to the supplier's account`);

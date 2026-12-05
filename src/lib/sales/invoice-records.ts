@@ -14,6 +14,7 @@ import { salesVatRate } from "@/lib/sales/vat";
 import { assertRevenueAccount } from "@/lib/sales/revenue-accounts";
 import { resolvePaymentMode } from "@/lib/payment-modes";
 import { assertSettlementAccounts } from "@/lib/ledger/account-guards";
+import { resolveProjectTag } from "@/lib/projects/tags";
 
 // The records every way of creating a sales invoice shares (the Single and Multi-Invoice forms, and Import Sales): the
 // invoice-number rules, the embedded payment row, the clean-up of an invoice that failed to save, and the batch writer
@@ -31,6 +32,8 @@ export type BatchInvoiceRow = {
   billType?: SalesBillType;
   /** The revenue account to book to; blank uses the default Sales Revenue account. */
   revenueAccountId?: string | null;
+  /** The project this sale belongs to, when the organization uses projects. */
+  projectId?: string | null;
   payments: BatchPaymentLine[];
 };
 
@@ -180,6 +183,9 @@ export async function postSalesBatch(ctx: { tenantId: string; userId: string }, 
 
   const chosen = new Set(indexed.map(({ r }) => r.revenueAccountId).filter((id): id is string => Boolean(id)));
   for (const id of chosen) await assertRevenueAccount(tenantId, id);
+  // Every project named must be one the organization may assign to (checked once each, before anything is saved).
+  const projectOf = new Map<string, string | null>();
+  for (const id of new Set(indexed.map(({ r }) => r.projectId).filter((p): p is string => Boolean(p)))) projectOf.set(id, await resolveProjectTag(tenantId, id));
   const needsDefault = indexed.some(({ r }) => !r.revenueAccountId);
   const defaultRevenue = needsDefault ? await findControlAccount(tenantId, ["4000"], "Sales Revenue") : null;
   if (needsDefault && !defaultRevenue) throw new Error("No Sales Revenue account found — add one to the Chart of Accounts first");
@@ -264,6 +270,7 @@ export async function postSalesBatch(ctx: { tenantId: string; userId: string }, 
           status,
           importId: opts.importId ?? null,
           revenueAccountId: row.revenueAccountId || null,
+          projectId: (row.projectId && projectOf.get(row.projectId)) || null,
         })
         .returning();
 
@@ -285,6 +292,7 @@ export async function postSalesBatch(ctx: { tenantId: string; userId: string }, 
           memo: `Sales invoice ${invoiceNumber}`,
           createdBy: userId,
           lines,
+          projectId: (row.projectId && projectOf.get(row.projectId)) || null,
         });
 
         if (paid > 0) {

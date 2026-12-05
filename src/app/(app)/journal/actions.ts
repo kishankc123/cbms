@@ -14,12 +14,14 @@ import { issueVoucher } from "@/lib/ledger/voucher";
 import { listJournal, type JournalFilters } from "@/lib/ledger/journal-list";
 import { isOwnEntry, REVERSE_REFUSAL } from "@/lib/ledger/journal-rules";
 import { exportDateColumns, exportDateHeaders } from "@/lib/calendar";
+import { resolveProjectTag } from "@/lib/projects/tags";
 
 export type ManualEntryInput = {
   /** Business date, AD "YYYY-MM-DD" (the picker converts from BS if needed). */
   entryDate: string;
   description: string;
-  lines: { accountId: string; debitAmount: number; creditAmount: number }[];
+  /** A line may belong to a project, when the organization uses projects: an income or expense line only. */
+  lines: { accountId: string; debitAmount: number; creditAmount: number; projectId?: string | null }[];
 };
 
 export type ManualEntryResult = { ok: true; voucherNumber: string; entryId: string; entryDate: string } | { ok: false; error: string };
@@ -34,7 +36,7 @@ export async function createManualJournalEntry(input: ManualEntryInput): Promise
   // so a rejected entry does not use one up.
   if (!validateADDate(input.entryDate)) return { ok: false, error: "Enter the entry date." };
   const lines = input.lines
-    .map((l) => ({ accountId: l.accountId, debitAmount: round2(l.debitAmount || 0), creditAmount: round2(l.creditAmount || 0) }))
+    .map((l) => ({ accountId: l.accountId, debitAmount: round2(l.debitAmount || 0), creditAmount: round2(l.creditAmount || 0), projectId: l.projectId || null }))
     .filter((l) => l.accountId && (l.debitAmount > 0 || l.creditAmount > 0));
   if (lines.length < 2) return { ok: false, error: "An entry needs at least two lines." };
   if (lines.some((l) => l.debitAmount > 0 && l.creditAmount > 0)) return { ok: false, error: "A line can't have both a debit and a credit." };
@@ -50,6 +52,8 @@ export async function createManualJournalEntry(input: ManualEntryInput): Promise
 
   try {
     await assertPeriodOpen(session.tenantId, input.entryDate);
+    // Each project is checked (it must be this organization's, open, and project accounting must be on) before a voucher number is used.
+    for (const id of new Set(lines.map((l) => l.projectId).filter((p): p is string => Boolean(p)))) await resolveProjectTag(session.tenantId, id);
     const voucherNumber = await issueVoucher(session.tenantId);
     const entry = await postJournalEntry({
       tenantId: session.tenantId,

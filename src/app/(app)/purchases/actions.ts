@@ -18,6 +18,8 @@ import { purchaseBillDetail, type DocumentDetailView } from "@/lib/ledger/docume
 import { decideDetails } from "@/lib/purchases/pending-details";
 import { buildInvoiceJournalLines, computeInvoiceTotals, createStockableInvoiceCore, inventoryValues, purchaseDebits, typedPurchaseLines, type PurchaseInvoiceInput, type PurchaseInvoicePayment } from "@/lib/purchases/stockable-invoice";
 import { isItemPurchase } from "@/lib/inventory/record-method";
+import { resolveProjectTag } from "@/lib/projects/tags";
+import { resolveLineProjects } from "@/lib/projects/line-projects";
 import { todayIso } from "@/lib/calendar";
 import { resettleParty } from "@/lib/ledger/party-settlement";
 import { assertBillNumberFree, deleteEmbeddedPaymentsForBill, insertEmbeddedSupplierPayment } from "@/lib/purchases/bill-records";
@@ -124,6 +126,9 @@ export async function updateCashPurchase(input: UpdateCashPurchaseInput) {
   const prepared = await prepareCashPurchase(session.tenantId, input);
   const vendorId = input.vendorId || null;
   const billNumber = input.billNumber.trim() || existing.billNumber;
+  // Checked before anything is reversed, like the rest.
+  const projectId = await resolveProjectTag(session.tenantId, input.projectId, existing.projectId);
+  await resolveLineProjects(session.tenantId, prepared.computed.map((c) => c.line), existing.lineItems ?? []);
 
   // Everything is checked before the old entry is reversed, so a refusal leaves the bill untouched.
   await assertNoLaterPayments(session.tenantId, "purchase_bill", input.billId, "bill");
@@ -151,6 +156,7 @@ export async function updateCashPurchase(input: UpdateCashPurchaseInput) {
       total: prepared.total.toFixed(2),
       status: prepared.status,
       amountPaid: prepared.paid.toFixed(2),
+      projectId,
       ...(input.billAvailable !== undefined ? { billAvailable: input.billAvailable } : {}),
     })
     .where(eq(purchaseBills.id, input.billId));
@@ -163,7 +169,8 @@ export async function updateCashPurchase(input: UpdateCashPurchaseInput) {
     referenceNumber: billNumber,
     memo: `Consumable purchase ${billNumber} (edited)`,
     createdBy: session.userId,
-    lines: cashPurchaseEntryLines(prepared.computed, prepared.tax, taxReceivableId, billNumber, input.payments, payable),
+    lines: cashPurchaseEntryLines(prepared.computed, prepared.tax, taxReceivableId, billNumber, input.payments, payable, projectId),
+    projectId,
   });
   if (prepared.paid > 0) {
     const paymentLines = input.payments.filter((p) => p.accountId && p.amount > 0);
@@ -186,6 +193,8 @@ export type CashPurchaseEditData = {
   billAvailable: boolean | null;
   lines: CashPurchaseLine[];
   payments: CashPaymentLine[];
+  /** The project it is a cost of. */
+  projectId: string | null;
   /** A line of it was matched to a bank statement or ticked in a cash reconciliation: its date, items and payments are locked, and the supplier and details can change. */
   reconciled: boolean;
 };
@@ -215,7 +224,7 @@ export async function getCashPurchaseForEdit(billId: string): Promise<CashPurcha
   const stored = (bill.lineItems ?? []).filter((l) => l.categoryId);
   let lines: CashPurchaseLine[];
   if (stored.length > 0) {
-    lines = stored.map((l) => ({ description: l.description, categoryId: l.categoryId as string, rate: l.rate, quantity: l.quantity, discount: l.discount, ...(l.taxTreatment ? { taxTreatment: l.taxTreatment } : {}) }));
+    lines = stored.map((l) => ({ description: l.description, categoryId: l.categoryId as string, rate: l.rate, quantity: l.quantity, discount: l.discount, ...(l.taxTreatment ? { taxTreatment: l.taxTreatment } : {}), ...(l.projectId ? { projectId: l.projectId } : {}) }));
   } else {
     const categoryLine = entryLines.find((l) => Number(l.debitAmount) > 0 && l.accountId !== taxReceivable?.id);
     lines = [{ description: bill.description ?? "", categoryId: categoryLine?.accountId ?? "", rate: Number(bill.subtotal), quantity: 1, discount: 0 }];
@@ -230,6 +239,7 @@ export async function getCashPurchaseForEdit(billId: string): Promise<CashPurcha
     billAvailable: bill.billAvailable,
     lines,
     payments,
+    projectId: bill.projectId,
     reconciled: await isSourceReconciled(session.tenantId, billId),
   };
 }
@@ -390,7 +400,10 @@ export async function updatePurchaseInvoice(input: UpdatePurchaseInvoiceInput) {
   if (validLines.length === 0) throw new Error("Add at least one line with a rate and quantity");
   // The bill keeps the method it was saved with, whatever Track COGS says now.
   const typed = !isItemPurchase(existing);
-  if (typed) validLines = await typedPurchaseLines(session.tenantId, validLines);
+  if (typed) {
+    validLines = await typedPurchaseLines(session.tenantId, validLines);
+    await resolveLineProjects(session.tenantId, validLines, existing.lineItems ?? []);
+  }
 
   // Adding the items to a purchase recorded by amount. Once its VAT return is filed the bill's value and VAT are final, so the items only split them.
   let vatLockBypass = false;

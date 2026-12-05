@@ -78,6 +78,7 @@ export async function getAssetDetailData(assetId: string) {
       categoryId: a.categoryId,
       categoryName: found.categoryName,
       locationId: a.locationId,
+      projectId: a.projectId,
       locationName: found.locationName,
       purchaseDate: a.purchaseDate,
       availableForUseDate: a.availableForUseDate,

@@ -5,6 +5,10 @@ import { requireTenantSession, type AppSession } from "@/lib/session";
 import { isOrgAdmin } from "@/lib/roles";
 import { PERMISSION_CATALOG, accessSummary, defaultPermissionsFor, fullAccessPermissions, normalizePermissions, type Permissions } from "@/lib/permissions";
 import { createRole, deleteRole, getRole, isFixedRole, listRoles, resetSystemRole, updateRole, type RoleInput } from "@/lib/role-store";
+import { projectsEnabled } from "@/lib/projects/tags";
+
+/** Modules the organization has not switched on are left out of the role screen. (Their saved permissions are kept as they are.) */
+const hiddenModules = async (tenantId: string) => ((await projectsEnabled(tenantId)) ? [] : ["projects"]);
 
 async function requireOrgAdmin(): Promise<AppSession> {
   const session = await requireTenantSession();
@@ -15,6 +19,7 @@ async function requireOrgAdmin(): Promise<AppSession> {
 export async function getRolesList() {
   const session = await requireOrgAdmin();
   const rows = await listRoles(session.tenantId);
+  const hidden = await hiddenModules(session.tenantId);
   return rows.map((r) => ({
     id: r.id,
     code: `ROLE-${String(r.roleNumber).padStart(3, "0")}`,
@@ -24,7 +29,7 @@ export async function getRolesList() {
     fixed: isFixedRole(r),
     isActive: r.isActive,
     members: r.members,
-    access: isFixedRole(r) ? "Full access" : accessSummary(r.permissions),
+    access: isFixedRole(r) ? "Full access" : accessSummary(r.permissions, hidden),
   }));
 }
 export type RolesList = Awaited<ReturnType<typeof getRolesList>>;
@@ -33,12 +38,13 @@ export type RolesList = Awaited<ReturnType<typeof getRolesList>>;
 export async function getRoleEditor(roleId: string | null, copyFromId?: string | null) {
   const session = await requireOrgAdmin();
   const all = await listRoles(session.tenantId);
+  const hidden = await hiddenModules(session.tenantId);
   const role = roleId ? await getRole(session.tenantId, roleId) : null;
   if (roleId && !role) return null;
   const source = role ?? (copyFromId ? all.find((r) => r.id === copyFromId) ?? null : null);
 
   return {
-    catalog: PERMISSION_CATALOG,
+    catalog: PERMISSION_CATALOG.filter((m) => !hidden.includes(m.key)),
     role: role
       ? {
           id: role.id,

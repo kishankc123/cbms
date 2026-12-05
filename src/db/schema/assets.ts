@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { tenants, users } from "./tenancy";
 import { vendors, purchaseBills } from "./purchases";
 import { customers } from "./sales";
+import { projects } from "./projects";
 
 // Fixed assets. Everything here is country-neutral: an asset's ACCOUNTING classification (its category) is kept apart
 // from any country's TAX classification, which lives in its own tables and never in these.
@@ -75,6 +76,8 @@ export const assets = pgTable(
     description: text("description"),
     categoryId: uuid("category_id").notNull().references(() => assetCategories.id),
     locationId: uuid("location_id").references(() => assetLocations.id),
+    /** The project the asset's depreciation is a cost of, when project accounting is used. */
+    projectId: uuid("project_id").references(() => projects.id),
     status: assetStatusEnum("status").notNull().default("active"),
     source: assetSourceEnum("source").notNull(),
 

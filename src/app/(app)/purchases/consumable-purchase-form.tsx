@@ -6,8 +6,10 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { okToChange } from "../suppliers/reconcile/confirm-change";
 import { useWithAdded } from "@/components/quick-add/use-with-added";
 import { SupplierSelect } from "@/components/quick-add/pickers";
+import { ProjectSelect, useProjectChoices } from "@/components/project-select";
 import { BillAvailableToggle } from "@/components/bill-available-toggle";
 import { useProblem } from "@/components/problem-dialog";
+import { checkProjectBudget } from "@/app/(app)/projects/actions";
 import { createCashPurchase, updateCashPurchase, updateReconciledPurchaseBill, type CashBillType } from "./actions";
 import { SavedScreen } from "@/components/saved-screen";
 import { Amount } from "@/components/ui/data-table";
@@ -31,6 +33,8 @@ type LineRow = {
   discount: string;
   /** On a VAT bill: whether the line carries VAT. */
   taxTreatment: LineTreatment;
+  /** A project of this line's own; blank, the line follows the bill's. */
+  projectId?: string;
 };
 
 export const BILL_TYPE_OPTIONS: { value: CashBillType; label: string }[] = [
@@ -44,7 +48,7 @@ export const BILL_TYPE_OPTIONS: { value: CashBillType; label: string }[] = [
 const MIN_LINES = 4;
 const fmt = (n: number) => n.toFixed(2);
 const today = () => todayIso();
-const emptyLine = (): LineRow => ({ description: "", categoryId: "", rate: "", quantity: "", discount: "0", taxTreatment: "taxable" });
+const emptyLine = (): LineRow => ({ description: "", categoryId: "", rate: "", quantity: "", discount: "0", taxTreatment: "taxable", projectId: "" });
 const cell = (row: number, col: string) => `[data-row="${row}"][data-col="${col}"]`;
 
 // VAT only applies when the bill type is VAT — any other bill type books the taxable amount with no VAT.
@@ -70,8 +74,9 @@ export type InitialConsumableBill = {
   vendorId: string;
   billType: CashBillType;
   billAvailable?: boolean | null;
-  lines: { description: string; categoryId: string; rate: number; quantity: number; discount: number; taxTreatment?: LineTreatment }[];
+  lines: { description: string; categoryId: string; rate: number; quantity: number; discount: number; taxTreatment?: LineTreatment; projectId?: string | null }[];
   payments: PaymentLine[];
+  projectId?: string | null;
   /** A line of it was matched to a bank statement or ticked in a cash reconciliation: its date, lines and payments are locked. */
   reconciled?: boolean;
 };
@@ -114,6 +119,10 @@ export function ConsumablePurchaseForm({
   const [billDate, setBillDate] = useState(initial?.billDate ?? today());
   const [billNumber, setBillNumber] = useState(initial?.billNumber ?? "");
   const [vendorId, setVendorId] = useState(initial?.vendorId ?? "");
+  const [projectId, setProjectId] = useState(initial?.projectId ?? "");
+  // Each line may go to a project of its own; the column appears only when the organization uses projects.
+  const projectChoices = useProjectChoices([initial?.projectId ?? "", ...(initial?.lines ?? []).map((l) => l.projectId ?? "")].filter(Boolean));
+  const showLineProjects = Boolean(projectChoices && projectChoices.length > 0);
   const [billType, setBillType] = useState<CashBillType>(initial?.billType ?? "no_bill");
   const [billAvailable, setBillAvailable] = useState(initial?.billAvailable ?? true);
   // Reconciled: the date, bill type, lines and payments are locked; the supplier, bill number and bill in hand can still change, with a reason when the supplier changes.
@@ -121,7 +130,7 @@ export function ConsumablePurchaseForm({
   const [changeReason, setChangeReason] = useState("");
   const [lines, setLines] = useState<LineRow[]>(() =>
     initial && initial.lines.length > 0
-      ? initial.lines.map((l) => ({ description: l.description, categoryId: l.categoryId, rate: String(l.rate), quantity: String(l.quantity), discount: String(l.discount), taxTreatment: l.taxTreatment ?? "taxable" }))
+      ? initial.lines.map((l) => ({ description: l.description, categoryId: l.categoryId, rate: String(l.rate), quantity: String(l.quantity), discount: String(l.discount), taxTreatment: l.taxTreatment ?? "taxable", projectId: l.projectId ?? "" }))
       : Array.from({ length: MIN_LINES }, emptyLine)
   );
   const [payments, setPayments] = useState<PaymentLine[]>(initial?.payments ?? []);
@@ -192,6 +201,16 @@ export function ConsumablePurchaseForm({
     if (problem) return report(problem.message, problem.target);
 
     if (initial && !(await okToChange(ask, "bill", initial.billId))) return;
+    // A cost that would take a project past its budget is asked about first (it never blocks).
+    if (!lockedRecon) {
+      const items = lines.filter(isLineComplete).flatMap((l, i) => {
+        const project = l.projectId || projectId;
+        const amount = Math.max((parseFloat(l.rate) || 0) * (parseFloat(l.quantity) || 0) - (parseFloat(l.discount) || 0), 0);
+        return project && l.categoryId ? [{ projectId: project, accountId: l.categoryId, amount: Math.round(amount * 100) / 100, key: i }] : [];
+      });
+      const warnings = items.length > 0 ? await checkProjectBudget({ items: items.map(({ key: _k, ...rest }) => (void _k, rest)), excludeSourceId: initial?.billId ?? null }).catch(() => []) : [];
+      if (warnings.length > 0 && !(await ask(`${warnings.join(" ")} Save anyway?`, { confirmLabel: "Save anyway" }))) return;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -207,8 +226,10 @@ export function ConsumablePurchaseForm({
           quantity: parseFloat(l.quantity) || 0,
           discount: parseFloat(l.discount) || 0,
           ...(billType === "vat" && l.taxTreatment !== "taxable" ? { taxTreatment: l.taxTreatment } : {}),
+          ...(l.projectId ? { projectId: l.projectId } : {}),
         })),
         payments,
+        projectId: projectId || null,
       };
       let savedNumber = "";
       if (initial && lockedRecon) await updateReconciledPurchaseBill({ billId: initial.billId, vendorId, billNumber: billNumber.trim(), billAvailable, reason: changeReason.trim() });
@@ -292,6 +313,7 @@ export function ConsumablePurchaseForm({
               <SupplierSelect value={vendorId} options={vendors} onChange={setVendorId} onAdded={addVendor} className={inputCls} />
             </div>
           </div>
+          <ProjectSelect value={projectId} onChange={setProjectId} disabled={lockedRecon} hint={lockedRecon ? "The project can't be changed once the bill has been reconciled." : undefined} />
           <div>
             <label className="block text-xs text-gray-500 mb-1">Bill Type</label>
             <select value={billType} onChange={(e) => setBillType(e.target.value as CashBillType)} disabled={lockedRecon} className={inputCls}>
@@ -324,6 +346,7 @@ export function ConsumablePurchaseForm({
               <tr>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Description</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Category</th>
+                {showLineProjects && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Project</th>}
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Rate</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Qty</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Gross</th>
@@ -367,6 +390,18 @@ export function ConsumablePurchaseForm({
                         ))}
                       </select>
                     </td>
+                    {showLineProjects && (
+                      <td className="px-1 py-1 text-center">
+                        <select aria-label={`Line ${i + 1} project`} value={line.projectId ?? ""} disabled={lockedRecon} onChange={(e) => updateLine(i, "projectId", e.target.value)} className={`w-[150px] ${cellInputCls}`}>
+                          <option value="">Same as bill</option>
+                          {projectChoices?.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                    )}
                     <td className="px-1 py-1 text-center">
                       <AmountInput bare
                         type="number"

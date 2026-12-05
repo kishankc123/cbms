@@ -28,6 +28,8 @@ export const PERMISSION_CATALOG: PermissionModule[] = [
   { key: "purchases", label: "Purchases & Suppliers", description: "Bills, purchase returns and suppliers", actions: ["view", "create", "edit", "void", "delete"], help: { void: "Void bills and purchase returns", delete: "Delete suppliers" } },
   { key: "expenses", label: "Expenses", description: "One-off and recurring expenses", actions: ["view", "create", "edit", "void"], help: { void: "Void expenses" } },
   { key: "payments", label: "Payments", description: "Money in, money out and transfers", actions: ["view", "create", "edit", "void"], help: { void: "Void payments and transfers" } },
+  // Shown in the role screen only while the organization has project accounting turned on (Settings > General).
+  { key: "projects", label: "Projects", description: "Projects, their budgets and project reports; View also lets a person assign entries to a project", actions: ["view", "create", "edit"], help: { create: "Create projects", edit: "Edit projects, and close, reopen and archive them" } },
   { key: "inventory", label: "Inventory", description: "Products, services and stock", actions: ["view", "create", "edit", "delete"], help: { delete: "Delete items, units, groups, categories and opening stock" } },
   { key: "assets", label: "Assets", description: "Fixed assets, depreciation, sales and write-offs", actions: ["view", "create", "edit", "void"], help: { edit: "Also runs monthly depreciation and records sales and write-offs", void: "Void purchases and opening assets; reverse depreciation runs and disposals" } },
   {
@@ -81,6 +83,7 @@ export function defaultPermissionsFor(role: "owner" | "admin" | "accountant" | "
     for (const a of m.actions) {
       if (role === "owner" || role === "admin") row[a] = true;
       else if (role === "accountant") row[a] = m.key === "settings" ? a === "view" : true;
+      else if (m.key === "projects") row[a] = a === "view"; // staff can assign entries to a project, not manage projects
       else if (ENTRY_MODULES.includes(m.key)) row[a] = a === "view" || a === "create" || a === "edit";
       else row[a] = m.key === "chart_of_accounts" && a === "view";
     }
@@ -100,8 +103,12 @@ export function hasPermission(role: string, permissions: Permissions, module: st
 
 export const isKnownAction = (module: string, action: PermissionAction | ExtraPermission) => Boolean(moduleDef(module)?.actions.includes(action as PermissionAction) || moduleDef(module)?.extras?.some((e) => e.key === action));
 
-/** A plain-language count for the role list, e.g. "9 of 12 modules". */
-export function accessSummary(p: Permissions): string {
-  const withAccess = PERMISSION_CATALOG.filter((m) => m.actions.some((a) => p[m.key]?.[a])).length;
-  return `${withAccess} of ${PERMISSION_CATALOG.length} modules`;
+/** A plain-language count for the role list, e.g. "9 of 12 modules". Modules that are switched off for the organization are left out of both numbers. */
+export function accessSummary(p: Permissions, hidden: string[] = []): string {
+  const shown = PERMISSION_CATALOG.filter((m) => !hidden.includes(m.key));
+  const withAccess = shown.filter((m) => m.actions.some((a) => p[m.key]?.[a])).length;
+  return `${withAccess} of ${shown.length} modules`;
 }
+
+/** The module the organization has to switch on before it appears in the role screen and the menu. */
+export const OPTIONAL_MODULES = ["projects"] as const;

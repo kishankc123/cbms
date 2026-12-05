@@ -18,6 +18,7 @@ import { recalculateAfter } from "@/lib/inventory/recalc";
 import { inputVatClaimable } from "@/lib/purchases/vat";
 import { getTaxRate } from "@/lib/compliance/tax-rates";
 import { lineVatRate } from "@/lib/purchases/vat-lines";
+import { resolveLineProjects } from "@/lib/projects/line-projects";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -102,6 +103,8 @@ export async function createPurchaseReturn(input: PurchaseReturnInput) {
   const taxAmount = round2(computed.reduce((s, c) => s + c.vat, 0));
   const total = round2(subtotal + taxAmount);
 
+  // Typed lines may name the project the original cost was on: the credit then comes off that project's cost.
+  if (typed) await resolveLineProjects(session.tenantId, validLines);
   const apId = await getOrCreateSupplierPayableAccountId(session.tenantId, input.vendorId);
   // What the goods were booked to comes off: Purchases for typed lines, otherwise Inventory.
   const goodsAccount = typed ? await getOrCreatePurchasesAccount(session.tenantId) : await findControlAccount(session.tenantId, ["1200"], "Inventory");
@@ -144,8 +147,14 @@ export async function createPurchaseReturn(input: PurchaseReturnInput) {
     stockApplied = true;
     const lines: PostLineInput[] = [
       { accountId: apId, debitAmount: total, description: `Credit note ${noteNumber}` },
-      { accountId: goodsAccount.id, creditAmount: taxReceivableId ? subtotal : total, description: `Purchase return ${noteNumber}` },
     ];
+    // One credit for each project the lines name (typed lines only); the rest comes off the account with no project.
+    const credits = new Map<string | null, number>();
+    validLines.forEach((l, i) => {
+      const project = typed ? l.projectId || null : null;
+      credits.set(project, round2((credits.get(project) ?? 0) + (taxReceivableId ? computed[i].taxable : computed[i].taxable + computed[i].vat)));
+    });
+    for (const [project, amount] of credits) lines.push({ accountId: goodsAccount.id, creditAmount: amount, ...(project ? { projectId: project } : {}), description: `Purchase return ${noteNumber}` });
     if (taxAmount > 0 && taxReceivableId) lines.push({ accountId: taxReceivableId, creditAmount: taxAmount, description: `Tax on purchase return ${noteNumber}` });
     await postJournalEntry({
       tenantId: session.tenantId,

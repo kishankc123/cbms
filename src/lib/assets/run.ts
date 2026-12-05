@@ -32,7 +32,7 @@ export async function latestPostedRun(tenantId: string) {
   return run ?? null;
 }
 
-export type RunLine = { assetId: string; assetCode: string; name: string; months: number; amount: number; accumulatedAfter: number; netBookValueAfter: number };
+export type RunLine = { projectId: string | null; assetId: string; assetCode: string; name: string; months: number; amount: number; accumulatedAfter: number; netBookValueAfter: number };
 
 /** The run that would be posted for the month containing `anchor`, or why it can't be run. */
 export async function previewRun(tenantId: string, calendar: CalendarSystem, anchor: IsoDate) {
@@ -64,7 +64,7 @@ export async function previewRun(tenantId: string, calendar: CalendarSystem, anc
       period.end,
       calendar
     );
-    if (r) lines.push({ assetId: a.id, assetCode: a.assetCode, name: a.name, months: r.months, amount: r.amount, accumulatedAfter: r.accumulatedAfter, netBookValueAfter: round2(Number(a.capitalizedCost) - r.accumulatedAfter) });
+    if (r) lines.push({ projectId: a.projectId ?? null, assetId: a.id, assetCode: a.assetCode, name: a.name, months: r.months, amount: r.amount, accumulatedAfter: r.accumulatedAfter, netBookValueAfter: round2(Number(a.capitalizedCost) - r.accumulatedAfter) });
   }
   return { period, lines, total: round2(lines.reduce((s, l) => s + l.amount, 0)), blocked: null as string | null };
 }
@@ -147,7 +147,8 @@ export async function postDepreciationRun(tenantId: string, userId: string, cale
       memo: `Depreciation for ${preview.period.label} (${preview.lines.length} asset${preview.lines.length === 1 ? "" : "s"})`,
       createdBy: userId,
       lines: [
-        { accountId: expense.id, debitAmount: preview.total, description: `Depreciation ${preview.period.label}` },
+        // One debit for each project the assets belong to; the rest has none.
+        ...[...preview.lines.reduce((m, l) => m.set(l.projectId, round2((m.get(l.projectId) ?? 0) + l.amount)), new Map<string | null, number>())].map(([projectId, amount]) => ({ accountId: expense.id, debitAmount: amount, ...(projectId ? { projectId } : {}), description: `Depreciation ${preview.period.label}` })),
         { accountId: accumulated.id, creditAmount: preview.total, description: `Depreciation ${preview.period.label}` },
       ],
     });

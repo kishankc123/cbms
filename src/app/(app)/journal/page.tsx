@@ -24,13 +24,13 @@ export default async function JournalPage() {
 
   const [accountList, nextVoucher] = await Promise.all([
     db
-      .select({ id: accounts.id, code: accounts.code, name: accounts.name, isActive: accounts.isActive })
+      .select({ id: accounts.id, code: accounts.code, name: accounts.name, isActive: accounts.isActive, category: accounts.category })
       .from(accounts)
       .where(eq(accounts.tenantId, session.tenantId))
       .orderBy(asc(accounts.code)),
     peekNextVoucher(session.tenantId),
   ]);
-  const plain = accountList.map((a) => ({ id: a.id, code: a.code, name: a.name }));
+  const plain = accountList.map((a) => ({ id: a.id, code: a.code, name: a.name, category: a.category }));
 
   return (
     <div className="space-y-4">

@@ -118,6 +118,8 @@ async function postRecurringOccurrence(
           amountPayable: amount.toFixed(2),
           amountPaid: "0.00",
           status: "unpaid",
+          // Each occurrence is a cost of the recurring expense's project, even once that project is closed: leaving it out would hide a real cost from it.
+          projectId: template.projectId,
         })
         .returning();
     } catch (e) {
@@ -141,6 +143,7 @@ async function postRecurringOccurrence(
       memo: `Recurring expense ${expenseNumber} — ${template.expenseName} (${instance.periodLabel})`,
       createdBy: userId,
       lines,
+      projectId: template.projectId,
     });
   } catch (e) {
     await reverseAllActiveEntriesForSource(tenantId, expense.id, userId, "Rolled back — recurring expense could not be posted").catch(() => {});

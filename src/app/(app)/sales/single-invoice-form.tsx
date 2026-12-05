@@ -16,6 +16,7 @@ import { D } from "@/components/calendar/date-text";
 import { useSalesView } from "./sales-view-tabs";
 import { DraftBanner, useDraft } from "@/components/use-draft";
 import { RevenueAccountSelect } from "@/components/revenue-account-select";
+import { ProjectSelect, useProjectChoices } from "@/components/project-select";
 
 import { DatePicker } from "@/components/calendar/date-picker";
 import { todayIso } from "@/lib/calendar";
@@ -31,12 +32,14 @@ type LineRow = {
   rate: string;
   quantity: string;
   discount: string;
+  /** A project of this line's own; blank, the line follows the invoice's. */
+  projectId?: string;
 };
 
 const MIN_LINES = 4;
 const fmt = (n: number) => n.toFixed(2);
 const today = () => todayIso();
-const emptyLine = (): LineRow => ({ itemId: "", description: "", rate: "", quantity: "", discount: "0" });
+const emptyLine = (): LineRow => ({ itemId: "", description: "", rate: "", quantity: "", discount: "0", projectId: "" });
 
 function computeLine(line: LineRow, vatRate: number) {
   const rate = parseFloat(line.rate) || 0;
@@ -61,7 +64,8 @@ export type InitialSingleInvoice = {
   customerId: string;
   billType: SalesBillType;
   revenueAccountId?: string | null;
-  lines: { itemId: string | null; description: string; rate: number; quantity: number; discount: number }[];
+  projectId?: string | null;
+  lines: { itemId: string | null; description: string; rate: number; quantity: number; discount: number; projectId?: string | null }[];
   payments: PaymentLine[];
   /** A line of it was matched to a bank statement or ticked in a cash reconciliation: its date, items and payments are locked. */
   reconciled?: boolean;
@@ -133,6 +137,7 @@ export function SingleInvoiceForm({
   const [customerId, setCustomerId] = useState(initial?.customerId ?? "");
   const [billType, setBillType] = useState<SalesBillType>(initial?.billType ?? "taxable");
   const [revenueAccountId, setRevenueAccountId] = useState(initial?.revenueAccountId ?? "");
+  const [projectId, setProjectId] = useState(initial?.projectId ?? "");
   // Reconciled: the date, bill type, items and payments are locked; the customer, revenue account, invoice number and due date can still change, with a reason when the books move.
   const lockedRecon = Boolean(initial?.reconciled);
   const [changeReason, setChangeReason] = useState("");
@@ -144,9 +149,13 @@ export function SingleInvoiceForm({
           rate: String(l.rate),
           quantity: String(l.quantity),
           discount: String(l.discount),
+          projectId: l.projectId ?? "",
         }))
       : Array.from({ length: MIN_LINES }, emptyLine)
   );
+  // Each line may go to a project of its own; the column appears only when the organization uses projects.
+  const projectChoices = useProjectChoices([initial?.projectId ?? "", ...(initial?.lines ?? []).map((l) => l.projectId ?? "")].filter(Boolean));
+  const showLineProjects = Boolean(projectChoices && projectChoices.length > 0);
   const [payments, setPayments] = useState<PaymentLine[]>(initial?.payments ?? []);
   const [showPayment, setShowPayment] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -280,12 +289,14 @@ export function SingleInvoiceForm({
         customerId,
         billType,
         revenueAccountId: revenueAccountId || null,
+        projectId: projectId || null,
         lines: lines.filter(isLineComplete).map((l) => ({
           itemId: typed ? null : l.itemId || null,
           description: l.description.trim(),
           rate: parseFloat(l.rate) || 0,
           quantity: parseFloat(l.quantity) || 0,
           discount: parseFloat(l.discount) || 0,
+          ...(l.projectId ? { projectId: l.projectId } : {}),
         })),
         payments,
       };
@@ -406,6 +417,7 @@ export function SingleInvoiceForm({
             <label className="block text-xs text-gray-500 mb-1">Revenue Account (optional)</label>
             <RevenueAccountSelect value={revenueAccountId} onChange={setRevenueAccountId} className={inputCls} blankLabel={typed ? "Sales Revenue" : "Item's account, else Sales Revenue"} />
           </div>
+          <ProjectSelect value={projectId} onChange={setProjectId} disabled={lockedRecon} hint={lockedRecon ? "The project can't be changed once the invoice has been reconciled." : undefined} />
           {lockedRecon && (
             <div className="sm:col-span-5">
               <label className="block text-xs text-gray-500 mb-1">Reason for the change</label>
@@ -424,6 +436,7 @@ export function SingleInvoiceForm({
             <thead className="text-center text-xs text-ink-2 [&_th]:whitespace-nowrap [&_th]:border-b [&_th]:border-line [&_th]:bg-app">
               <tr>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">{typed ? "Description" : "Item"}</th>
+                {showLineProjects && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Project</th>}
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Rate</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Qty</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Gross</th>
@@ -457,6 +470,18 @@ export function SingleInvoiceForm({
                       />
                       )}
                     </td>
+                    {showLineProjects && (
+                      <td className="px-1 py-1 text-center">
+                        <select aria-label={`Line ${i + 1} project`} value={line.projectId ?? ""} disabled={lockedRecon} onChange={(e) => updateLine(i, "projectId", e.target.value)} className={`w-[150px] ${cellInputCls}`}>
+                          <option value="">Same as invoice</option>
+                          {projectChoices?.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                    )}
                     <td className="px-1 py-1 text-center">
                       <AmountInput bare
                         data-field={i === 0 ? "firstRate" : undefined}

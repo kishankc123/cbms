@@ -3,8 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { inventorySettings, tenants } from "@/db/schema";
+import { inventorySettings, projectSettings, tenants } from "@/db/schema";
 import { requireTenantSession, can } from "@/lib/session";
+import { isOrgAdmin } from "@/lib/roles";
+import { projectsSwitchSummary } from "@/lib/projects/switch";
 import { INVOICE_NUMBER_FORMATS } from "@/lib/invoice-number";
 import { logAuditEvent } from "@/lib/audit";
 import { saveCompanyProfile } from "@/lib/company-profile";
@@ -26,6 +28,24 @@ export async function updateCompanyDetails(formData: FormData) {
   revalidatePath("/settings", "layout");
   revalidatePath("/dashboard");
   revalidatePath("/compliance");
+}
+
+/** What project accounting leaves behind, shown before it is turned off. Owner or Administrator only, like the switch itself. */
+export async function getProjectsSwitchSummary() {
+  const session = await requireTenantSession();
+  if (!isOrgAdmin(session.role)) throw new Error("Only an Owner or Administrator can change this.");
+  return projectsSwitchSummary(session.tenantId);
+}
+
+// Project accounting: off for everyone until an Owner or Administrator turns it on. Turning it off hides projects and the Project fields but deletes nothing:
+// entries already assigned keep their project.
+export async function updateProjectAccounting(input: { enabled: boolean }) {
+  const session = await requireTenantSession();
+  if (!isOrgAdmin(session.role)) throw new Error("Only an Owner or Administrator can change this.");
+  const enabled = Boolean(input.enabled);
+  await db.insert(projectSettings).values({ tenantId: session.tenantId, enabled }).onConflictDoUpdate({ target: projectSettings.tenantId, set: { enabled, updatedAt: new Date() } });
+  await logAuditEvent({ tenantId: session.tenantId, userId: session.userId, action: "project_accounting_changed", entityType: "project_settings", entityId: session.tenantId, after: { enabled } });
+  revalidatePath("/", "layout");
 }
 
 /** What is already in the books that was entered with stock, shown before Track COGS is turned off. */

@@ -6,6 +6,7 @@ import { assertPeriodOpen } from "@/lib/compliance/period-lock";
 import { expenseSupplierAccountId, getOrCreateExpensePayableAccount, getOrCreateTdsPayableAccount } from "@/lib/ledger/expense-accounts";
 import { assertNoLaterPayments } from "@/lib/ledger/account-guards";
 import { postJournalEntry, reverseJournalEntry, reversalDateFor, type PostLineInput } from "@/lib/ledger/post";
+import { loadSplits } from "@/lib/projects/splits";
 import { reconciledEntryIds } from "@/lib/ledger/reconciled-entries";
 import { supplierPayableAccountIds } from "@/lib/ledger/reclass";
 import { resettleParty } from "@/lib/ledger/party-settlement";
@@ -104,6 +105,7 @@ export async function changeReconciledExpense(tenantId: string, userId: string, 
   const totals = computeExpenseTotals(next);
 
   const categoryChanged = next.categoryAccountId !== existing.categoryAccountId;
+  if (categoryChanged && (await loadSplits(tenantId, existing.id)).length > 0) throw new Error("This expense is split across projects, so its category can't change after reconciliation. The supplier and details can.");
   const vendorChanged = (next.vendorId ?? null) !== (existing.vendorId ?? null);
   if (vendorChanged) {
     // Payments made later in Payments settle the old supplier's account; they would be left behind.
@@ -155,6 +157,8 @@ export async function changeReconciledExpense(tenantId: string, userId: string, 
       memo: `Expense ${existing.expenseNumber} — changed after reconciliation: ${reason}`,
       createdBy: userId,
       lines: moves.map(([accountId, v]) => (v > 0 ? { accountId, debitAmount: v, description: reason } : { accountId, creditAmount: -v, description: reason })),
+      // A move between categories keeps the expense's project, so the project's costs by account follow it.
+      projectId: existing.projectId,
     });
     entryId = entry.id;
   }
