@@ -157,6 +157,14 @@ describe("reconciling a cash account", () => {
     expect(w.lines.map((l) => l.reference)).toEqual(["LATE-2"]);
   });
 
+  it("dates the undo of an entry that was never ticked on its own day, even though the account is reconciled past it", async () => {
+    // An entry older than the reconciled date that was left unticked (entered straight into the table, since posting there is refused).
+    const [e] = await db.insert(journalEntries).values({ tenantId: org.tenantId, entryDate: "2026-10-10", sourceType: "sale", referenceNumber: "UNTICKED-1", createdBy: org.userId }).returning();
+    await db.insert(journalLines).values([{ journalEntryId: e.id, accountId: cashId, debitAmount: "10.00", creditAmount: "0.00" }, { journalEntryId: e.id, accountId: salesId, debitAmount: "0.00", creditAmount: "10.00" }]);
+    const undo = await reverseJournalEntry(org.tenantId, e.id, org.userId, "Void");
+    expect(undo.entryDate).toBe("2026-10-10");
+  });
+
   it("unlocks by reopening the reconciliation and every later one, remembering what was ticked", async () => {
     const r = await reopenCashBackTo(org.tenantId, org.userId, firstId, "Wrong amount on the first sale");
     expect(r.reopened).toBe(3);
