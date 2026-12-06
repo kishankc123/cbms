@@ -6,11 +6,11 @@ import { accounts, bankAccounts, bankReconciliationMatchJournalLines, bankReconc
  * A bank account that has been reconciled up to a date is closed up to that date: nothing may be posted to its
  * ledger account inside the reconciled period until the reconciliation is reopened (Bank Reconciliation).
  */
-export async function assertBankPeriodOpen(tenantId: string, date: string, accountIds: string[]) {
+export async function assertBankPeriodOpen(tenantId: string, date: string, accountIds: string[], opts: { skipCash?: boolean } = {}) {
   const ids = [...new Set(accountIds)];
   if (ids.length === 0) return;
   // The cash check runs alongside the bank one, so a posting waits for one round trip, not two.
-  const cashCheck = assertCashPeriodOpen(tenantId, date, ids);
+  const cashCheck = opts.skipCash ? Promise.resolve() : assertCashPeriodOpen(tenantId, date, ids);
   cashCheck.catch(() => {});
   const [locked] = await db
     .select({ name: bankAccounts.accountName, start: bankReconciliations.periodStart, end: bankReconciliations.periodEnd })

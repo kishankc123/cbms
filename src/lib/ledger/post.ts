@@ -157,11 +157,11 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
  * deletion of posted transactions."
  */
 /** True when posting to these accounts on this date is allowed: the month and fiscal year are open and no bank account is reconciled over it. */
-export async function isDateOpenForPosting(tenantId: string, date: string, accountIds: string[]): Promise<boolean> {
+export async function isDateOpenForPosting(tenantId: string, date: string, accountIds: string[], opts: { skipCash?: boolean } = {}): Promise<boolean> {
   try {
     await assertPeriodOpen(tenantId, date);
     await assertFiscalYearOpen(tenantId, date);
-    await assertBankPeriodOpen(tenantId, date, accountIds);
+    await assertBankPeriodOpen(tenantId, date, accountIds, opts);
     return true;
   } catch {
     return false;
@@ -171,10 +171,11 @@ export async function isDateOpenForPosting(tenantId: string, date: string, accou
 /**
  * The date the undo of an entry carries. The entry's OWN date when that date is still open, so a sale and its undo net out in the same month (an old
  * invoice that is edited or voided today must not take revenue away from today's month). When that month, fiscal year or bank reconciliation is closed,
- * the undo is dated today, as before.
+ * the undo is dated today, as before. A cash account reconciled past that date does not count as closed here: the entry being undone was not ticked (a ticked
+ * one cannot be undone), so the entry and its undo net out on the same day and the reconciled balance does not move.
  */
 export async function reversalDateFor(tenantId: string, originalDate: string, accountIds: string[]): Promise<string> {
-  return (await isDateOpenForPosting(tenantId, originalDate, accountIds)) ? originalDate : todayIso();
+  return (await isDateOpenForPosting(tenantId, originalDate, accountIds, { skipCash: true })) ? originalDate : todayIso();
 }
 
 export async function reverseJournalEntry(
