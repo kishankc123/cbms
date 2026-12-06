@@ -90,6 +90,8 @@ export function CashReconciliation({
   const hasDifference = s.difference !== null && Math.abs(s.difference) >= 0.005;
   const closing = adjust && hasDifference && counted !== null ? counted : s.booksBefore;
   const untickedCount = ws.lines.length - ticked.size;
+  // The day this reconciliation is "up to": the latest entry ticked, or the cut-off when none is. A short or excess is posted on it.
+  const adjustDate = ws.lines.reduce((d, l) => (ticked.has(l.id) && l.date > d ? l.date : d), ticked.size > 0 ? "" : ws.asOf) || ws.asOf;
 
   async function load(asOf: string) {
     setBusy(true);
@@ -146,7 +148,7 @@ export function CashReconciliation({
       if (!(await ask(`The ${proofWord} is ${money.format(Math.abs(s.difference ?? 0))} ${word} ${ws.bank ? "than" : "against"} the books. Reconcile without adjusting it? Your books will keep saying ${money.format(s.booksBefore)}.`, { confirmLabel: "Reconcile anyway" }))) return;
     }
     if (adjust && hasDifference) {
-      if (!(await ask(`Post the ${money.format(Math.abs(s.difference ?? 0))} ${(s.difference ?? 0) < 0 ? "short" : "excess"} to ${shortExcessName}, dated ${ws.asOf}? This changes your books so they agree with the count.`, { confirmLabel: "Post and reconcile" }))) return;
+      if (!(await ask(`Post the ${money.format(Math.abs(s.difference ?? 0))} ${(s.difference ?? 0) < 0 ? "short" : "excess"} to ${shortExcessName}, dated ${adjustDate}? This changes your books so they agree with the count.`, { confirmLabel: "Post and reconcile" }))) return;
     }
     setBusy(true);
     try {
@@ -274,7 +276,7 @@ export function CashReconciliation({
                       <input type="checkbox" checked disabled aria-label="Adjustment, posted when you reconcile" />
                     </td>
                     <td className={td}>
-                      <D value={ws.asOf} />
+                      <D value={adjustDate} />
                     </td>
                     <td className={td}>{(s.difference ?? 0) < 0 ? "CASH-SHORT" : "CASH-EXCESS"}</td>
                     <td className={`${td} text-ink-2`}>{(s.difference ?? 0) < 0 ? "Cash short found at count" : "Cash excess found at count"} (posted when you reconcile)</td>
