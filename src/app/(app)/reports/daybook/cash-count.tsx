@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { useToast } from "@/components/ui/toast";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { formatMoney } from "@/lib/ledger/daybook-export";
 import { NOTE_VALUES, compareCount, countedTotal, type SavedCount } from "@/lib/ledger/cash-count-rules";
 import { saveCashCountAction } from "./actions";
@@ -34,6 +35,7 @@ export function CashCount({ day, accounts, canEdit }: { day: string; accounts: C
 export function CountForm({ day, account, canEdit, showName, onSaved }: { day: string; account: CountAccount; canEdit: boolean; showName: boolean; onSaved?: () => void }) {
   const router = useRouter();
   const toast = useToast();
+  const ask = useConfirm();
   const saved = account.saved;
   const [notes, setNotes] = useState<Record<string, string>>(() => Object.fromEntries(NOTE_VALUES.map((v) => [String(v), saved?.notes[String(v)] ? String(saved.notes[String(v)]) : ""])));
   const [other, setOther] = useState(saved && saved.other > 0 ? String(saved.other) : "");
@@ -51,6 +53,8 @@ export function CountForm({ day, account, canEdit, showName, onSaved }: { day: s
   const touched = (!totalOnly && Object.values(notes).some((v) => v !== "")) || other !== "";
 
   async function save() {
+    // An empty form is a count of nothing: allowed (the till really can be empty), but asked about so it is never saved by accident.
+    if (!touched && !(await ask("Save this count as zero? Nothing was entered, so the cash counted will be recorded as 0.00.", { confirmLabel: "Save zero count" }))) return;
     setBusy(true);
     const r = await saveCashCountAction({ day, accountId: account.id, notes: totalOnly ? {} : notes, other, remark });
     setBusy(false);
@@ -121,7 +125,7 @@ export function CountForm({ day, account, canEdit, showName, onSaved }: { day: s
         {saved && <p className="mt-2 text-xs text-ink-2">Saved count: {formatMoney(saved.counted)}. The books said {formatMoney(saved.book)} at the time.</p>}
         {canEdit && (
           <div className="mt-3">
-            <Button size="sm" variant="primary" loading={busy} disabled={noteProblem || otherProblem || !touched} onClick={save}>
+            <Button size="sm" variant="primary" loading={busy} disabled={noteProblem || otherProblem} onClick={save}>
               {saved ? "Update count" : "Save count"}
             </Button>
           </div>

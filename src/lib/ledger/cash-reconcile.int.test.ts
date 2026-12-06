@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { accounts, bankAccounts, journalEntries, journalLines } from "@/db/schema";
+import { accounts, bankAccounts, cashDifferenceExplanations, journalEntries, journalLines } from "@/db/schema";
 import { createTempOrg } from "@/test/temp-org";
 import { postJournalEntry, reverseJournalEntry } from "@/lib/ledger/post";
 import { getOrCreateBroughtForwardAccount } from "@/lib/ledger/control-accounts";
@@ -11,6 +11,7 @@ import { cashHistory, cashStatus, cashWorkspace, explainExcess, reconEntries, ex
 import { findShortExcessAccount } from "./cash-short-excess";
 import { reconciledEntryIds } from "./reconciled-entries";
 import type { ExpenseInput } from "@/lib/expenses/expense-records";
+import { voidExpenseCore } from "@/lib/expenses/void-expense";
 
 let org: Awaited<ReturnType<typeof createTempOrg>>;
 let other: Awaited<ReturnType<typeof createTempOrg>>;
@@ -157,6 +158,15 @@ describe("reconciling a cash account", () => {
     expect(w.lines.map((l) => l.reference)).toEqual(["LATE-2"]);
   });
 
+  it("refuses to reopen while a short or excess in it has been explained, and undoes it once the explanation is voided", async () => {
+    await expect(reopenCashBackTo(org.tenantId, org.userId, firstId, "Wrong amount on the first sale")).rejects.toThrow(/has been explained/);
+    const rows = await db.select().from(cashDifferenceExplanations).where(eq(cashDifferenceExplanations.tenantId, org.tenantId));
+    for (const x of rows) {
+      if (x.kind === "expense") await voidExpenseCore(org.tenantId, org.userId, x.expenseId!);
+      else await reverseJournalEntry(org.tenantId, x.entryId!, org.userId, "Explained wrongly");
+    }
+  });
+
   it("unlocks by reopening the reconciliation and every later one, remembering what was ticked", async () => {
     const r = await reopenCashBackTo(org.tenantId, org.userId, firstId, "Wrong amount on the first sale");
     expect(r.reopened).toBe(3);
@@ -165,9 +175,13 @@ describe("reconciling a cash account", () => {
     const w = await cashWorkspace(org.tenantId, bankAccountId, "2026-10-12");
     expect(w.last).toBeNull();
     expect(w.opening).toBe(100);
-    // Everything is open again, and what had been ticked is offered back (the adjustments are entries now too).
-    expect(w.lines).toHaveLength(12);
-    expect(w.remembered).toHaveLength(11);
+    // Everything is open again, and what had been ticked is offered back. The short and the excess were undone with it: they no longer show.
+    expect(w.lines).toHaveLength(10);
+    expect(w.lines.some((l) => l.reference === "CASH-SHORT" || l.reference === "CASH-EXCESS")).toBe(false);
+    expect(w.remembered).toHaveLength(9);
+    const se = await findShortExcessAccount(org.tenantId);
+    expect(await balanceOf(se!.id)).toBe(0);
+    expect(await unexplainedTotal(org.tenantId)).toBe(0);
     expect(w.remembered).not.toContain(w.lines.find((l) => l.reference === "LATE-2")!.id);
     const [entry] = await db.select({ id: journalEntries.id }).from(journalEntries).where(and(eq(journalEntries.tenantId, org.tenantId), eq(journalEntries.sourceId, firstSale)));
     await reverseJournalEntry(org.tenantId, entry.id, org.userId, "Corrected");
@@ -175,9 +189,19 @@ describe("reconciling a cash account", () => {
     await expect(reopenCashBackTo(org.tenantId, org.userId, firstId, "again")).rejects.toThrow(/not found/);
   });
 
-  it("can still explain a short whose reconciliation was reopened, until its entry is voided", async () => {
+  it("shows a reopened short as undone: nothing left to explain", async () => {
     const h = await cashHistory(org.tenantId, bankAccountId);
     const short = h.find((x) => x.id === shortId)!;
-    expect(short).toMatchObject({ adjustment: -50, state: "explained", status: "reopened" });
+    expect(short).toMatchObject({ status: "reopened", state: "none", remaining: 0 });
+  });
+
+  it("dates a short or excess on the day of the latest entry ticked, not the cut-off picked", async () => {
+    // Reconciled from scratch: tick up to 9 Oct, cut-off 20 Oct, a 25 short on a count of that day.
+    await saveCashCount(org.tenantId, org.userId, { day: "2026-10-20", accountId: cashId, notes: {}, other: 0, remark: "" });
+    const w = await cashWorkspace(org.tenantId, bankAccountId, "2026-10-20");
+    const upTo9 = w.lines.filter((l) => l.date <= "2026-10-09").map((l) => l.id);
+    const r = await signOffCash(org.tenantId, org.userId, { bankAccountId, asOf: "2026-10-20", lineIds: upTo9, useCount: true, adjust: true, note: "" });
+    const [e] = await db.select({ date: journalEntries.entryDate }).from(journalEntries).where(and(eq(journalEntries.tenantId, org.tenantId), eq(journalEntries.sourceId, r.id)));
+    expect(e.date).toBe("2026-10-09");
   });
 });
