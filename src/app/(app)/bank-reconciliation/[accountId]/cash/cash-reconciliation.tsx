@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useProblem } from "@/components/problem-dialog";
@@ -115,6 +115,26 @@ export function CashReconciliation({
       else n.add(id);
       return n;
     });
+  // The entry ticked or unticked last: holding Shift while clicking another one sets every entry between the two the same way.
+  const anchor = useRef<string | null>(null);
+  function pick(id: string, shift: boolean) {
+    const from = shift && anchor.current ? ws.lines.findIndex((l) => l.id === anchor.current) : -1;
+    const to = ws.lines.findIndex((l) => l.id === id);
+    if (from < 0 || to < 0) toggle(id);
+    else {
+      const on = !ticked.has(id);
+      const [a, b] = from < to ? [from, to] : [to, from];
+      setTicked((t) => {
+        const n = new Set(t);
+        for (const l of ws.lines.slice(a, b + 1)) {
+          if (on) n.add(l.id);
+          else n.delete(l.id);
+        }
+        return n;
+      });
+    }
+    anchor.current = id;
+  }
   const allTicked = ws.lines.length > 0 && ticked.size === ws.lines.length;
 
   async function reconcile() {
@@ -235,9 +255,9 @@ export function CashReconciliation({
               </thead>
               <tbody>
                 {ws.lines.map((l) => (
-                  <tr key={l.id} onClick={canEdit ? () => toggle(l.id) : undefined} className={`transition-colors hover:bg-hover ${canEdit ? "cursor-pointer select-none" : ""} ${ticked.has(l.id) ? "bg-hover" : ""}`}>
+                  <tr key={l.id} onClick={canEdit ? (e) => pick(l.id, e.shiftKey) : undefined} className={`transition-colors hover:bg-hover ${canEdit ? "cursor-pointer select-none" : ""} ${ticked.has(l.id) ? "bg-hover" : ""}`}>
                     <td className={td}>
-                      <input type="checkbox" aria-label={`Tick ${l.label}`} checked={ticked.has(l.id)} disabled={!canEdit} onClick={(e) => e.stopPropagation()} onChange={() => toggle(l.id)} />
+                      <input type="checkbox" aria-label={`Tick ${l.label}`} checked={ticked.has(l.id)} disabled={!canEdit} onClick={(e) => { e.stopPropagation(); pick(l.id, e.shiftKey); }} onChange={() => {}} />
                     </td>
                     <td className={td}>
                       <D value={l.date} />
@@ -274,7 +294,8 @@ export function CashReconciliation({
           </div>
         </section>
 
-        <div className="space-y-3">
+        {/* The working panel stays in view while the list of entries scrolls. */}
+        <div className="space-y-3 lg:sticky lg:top-[calc(var(--topbar-h)+1rem)] lg:max-h-[calc(100vh-var(--topbar-h)-2rem)] lg:overflow-y-auto">
           <section className="rounded-lg border border-line bg-surface p-3.5 text-[13px]">
             <Row label="Opening (last reconciled)" value={money.format(ws.opening)} />
             <Row label="+ Ticked cash in" value={money.format(totals.cashIn)} />
