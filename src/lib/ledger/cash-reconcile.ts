@@ -250,11 +250,12 @@ export async function signOffCash(tenantId: string, userId: string, input: SignO
   if (s.adjustment !== 0) {
     const shortExcess = await getOrCreateShortExcessAccount(tenantId);
     const label = s.adjustment < 0 ? `Cash short found at count, ${acct.name}` : `Cash excess found at count, ${acct.name}`;
-    // Dated the cut-off, or the day the account is already reconciled through when that is later (nothing is posted before it).
+    // Dated the day the reconciliation reconciles up to (the latest entry ticked; the cut-off when none is), or the day the account is already
+    // reconciled through when that is later (nothing is posted before it).
     const reconciledTo = await reconciledThrough(tenantId, acct.accountId);
     const entry = await postJournalEntry({
       tenantId,
-      entryDate: reconciledTo && reconciledTo > input.asOf ? reconciledTo : input.asOf,
+      entryDate: reconciledTo && reconciledTo > throughDate ? reconciledTo : throughDate,
       sourceType: "manual",
       sourceId: reconId,
       referenceNumber: s.adjustment < 0 ? "CASH-SHORT" : "CASH-EXCESS",
@@ -325,13 +326,18 @@ async function chainFrom(tenantId: string, accountId: string, reconId: string) {
 
 /**
  * Unlocks by reopening: the reconciliation given and every later one of the same account, newest first (the caller checks that the person may). The ticked
- * entries become open and are remembered, so the next reconciliation can tick them again. A short or excess that was posted stays in the books.
+ * entries become open and are remembered, so the next reconciliation can tick them again. A short or excess that was posted is undone (reversed), unless it has been explained, which refuses the reopen.
  */
 export async function reopenCashBackTo(tenantId: string, userId: string, reconId: string, reason: string): Promise<{ reopened: number }> {
   const [recon] = await db.select().from(cashReconciliations).where(and(eq(cashReconciliations.id, reconId), eq(cashReconciliations.tenantId, tenantId))).limit(1);
   if (!recon || recon.status !== "reconciled") return fail("That reconciliation was not found.");
   if (!reason.trim()) fail("Say why it is being unlocked.");
   const chain = await chainFrom(tenantId, recon.accountId, recon.id);
+  // A short or excess is undone with the reconciliation, so one that has been explained (an expense or income recorded against it) must be undone first.
+  const posted = chain.filter((r) => Number(r.adjustment) !== 0 && r.adjustmentEntryId);
+  const explained = await explainedFor(tenantId, posted.map((r) => r.id));
+  const stuck = posted.find((r) => (explained.get(r.id) ?? 0) > 0);
+  if (stuck) fail(`The ${Number(stuck.adjustment) < 0 ? "short" : "excess"} found at the reconciliation up to ${stuck.throughDate} has been explained. Void the expense or entry that explains it first, then reopen.`);
   await db.transaction(async (tx) => {
     for (const r of chain) {
       const lines = await tx.select({ id: cashReconciliationLines.journalLineId }).from(cashReconciliationLines).where(and(eq(cashReconciliationLines.tenantId, tenantId), eq(cashReconciliationLines.reconId, r.id)));
@@ -342,6 +348,10 @@ export async function reopenCashBackTo(tenantId: string, userId: string, reconId
         .where(and(eq(cashReconciliations.id, r.id), eq(cashReconciliations.tenantId, tenantId)));
     }
   });
+  // The short or excess posted at each of them is undone, so it doesn't stay in the books or in the entries to tick.
+  for (const r of posted) {
+    if (await adjustmentStands(tenantId, r.adjustmentEntryId)) await reverseAllActiveEntriesForSource(tenantId, r.id, userId, `Undone: the cash reconciliation was reopened (${reason.trim().slice(0, 100)})`);
+  }
   for (const r of chain) await logAuditEvent({ tenantId, userId, action: "cash_reconciliation_reopened", entityType: "cash_reconciliation", entityId: r.id, after: { asOf: r.asOfDate, reason: reason.trim(), unlockedFrom: recon.asOfDate } });
   return { reopened: chain.length };
 }
