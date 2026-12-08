@@ -21,6 +21,8 @@ import Link from "next/link";
 import { draftOverpaidAdjustments } from "@/lib/payroll/overpaid";
 import { StatStrip } from "@/components/ui/stat-strip";
 import { attendanceCheckedFor } from "@/lib/payroll/attendance";
+import { ReportActions } from "../../reports/report-controls";
+import type { Column, ReportTable } from "@/lib/payroll/payroll-reports";
 
 export default async function PayrollRunPage({ params }: { params: Promise<{ runId: string }> }) {
   const denied = (await guardView("payroll")) ?? (await guardSalary());
@@ -102,6 +104,58 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ run
   const canChangePeople = run.status !== "finalized" && can(session, "payroll", "edit") && can(session, "payroll", "create");
   const canAdjust = run.status !== "finalized" && can(session, "payroll", "edit") && can(session, "payroll", "create");
 
+  // The same columns as the table on screen, for the Excel download.
+  const sheetColumns: Column[] = [
+    { key: "code", label: "Code" },
+    { key: "name", label: "Employee" },
+    { key: "basic", label: "Basic Salary", numeric: true },
+    { key: "workingDays", label: "Working Days", numeric: true },
+    { key: "present", label: "Present", numeric: true },
+    { key: "absent", label: "Absent", numeric: true },
+    { key: "prorated", label: "Prorated Basic", numeric: true },
+    { key: "allowances", label: "Allowances", numeric: true },
+    { key: "incentives", label: "Incentives", numeric: true },
+    ...(showBenefits ? [{ key: "benefits", label: "Benefits", numeric: true }] : []),
+    { key: "deductions", label: "Deductions", numeric: true },
+    { key: "gross", label: "Gross Pay", numeric: true },
+    { key: "retirement", label: "SSF / PF / CIT", numeric: true },
+    { key: "tds", label: "TDS", numeric: true },
+    { key: "advance", label: "Advance Recovered", numeric: true },
+    { key: "net", label: "Net Pay", numeric: true },
+    ...(showAdjusted ? [{ key: "overpaid", label: "Overpaid earlier", numeric: true }, { key: "toPay", label: "To Pay", numeric: true }] : []),
+    { key: "employer", label: "Employer contribution", numeric: true },
+  ];
+  const sheetRows = lines.map((l) => ({
+    code: l.employeeCode,
+    name: l.fullName,
+    basic: Number(l.basicSalary),
+    workingDays: Number(l.workingDays),
+    present: Number(l.presentDays),
+    absent: Number(l.absentDays),
+    prorated: Number(l.proratedBasic),
+    allowances: Number(l.allowances),
+    incentives: Number(l.incentives),
+    ...(showBenefits ? { benefits: Number(l.benefitsAmount) } : {}),
+    deductions: Number(l.deductions),
+    gross: Number(l.grossPay),
+    retirement: Number(l.employeeRetirement),
+    tds: Number(l.tdsAmount),
+    advance: Number(l.advanceRecovered),
+    net: Number(l.netPay),
+    ...(showAdjusted ? { overpaid: alreadyPaid(l), toPay: toPay(l) } : {}),
+    employer: Number(l.employerRetirement),
+  }));
+  // Days are not added up; every money column is.
+  const notSummed = new Set(["workingDays", "present", "absent"]);
+  const sheetTable: ReportTable = {
+    columns: sheetColumns,
+    rows: sheetRows,
+    totals: {
+      name: "Total",
+      ...Object.fromEntries(sheetColumns.filter((c) => c.numeric && !notSummed.has(c.key)).map((c) => [c.key, Math.round(sheetRows.reduce((s, r) => s + (Number((r as Record<string, string | number>)[c.key]) || 0), 0) * 100) / 100])),
+    },
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -157,6 +211,12 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ run
       <IncentivesPanel rounds={incentiveRounds} locked={run.status === "finalized"} />
 
       <AdjustmentsPanel runId={run.id} canAdjust={canAdjust} employees={lines.map((l) => ({ id: l.employeeId, name: l.fullName }))} adjustments={adjustments} />
+
+      {lines.length > 0 && (
+        <div className="flex justify-end">
+          <ReportActions table={sheetTable} title={`Salary sheet ${payrollPeriodLabel(run)}`} filename={`salary-sheet-${payrollPeriodLabel(run).replace(/\s+/g, "-").toLowerCase()}`} />
+        </div>
+      )}
 
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
