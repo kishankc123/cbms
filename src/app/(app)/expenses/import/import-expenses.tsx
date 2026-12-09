@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useProblem } from "@/components/problem-dialog";
+import { useProjectChoices } from "@/components/project-select";
 import type { ExpenseCheckResult, ExpenseImportSettings, ExpenseOverrides, ExpenseReviewResult, ExpenseRunInput } from "@/lib/expenses/import/types";
 import type { CategoryDecision, SupplierDecision } from "@/lib/purchases/import/types";
 import { CheckDialog } from "../../sales/import/check-dialog";
@@ -30,6 +31,8 @@ function readBase64(file: Blob): Promise<string> {
 // Import Purchases: Upload -> Review -> Done, the same flow as Import Sales. The posting is done in slices (with a progress
 // bar) so a long file can't run past the time one request is allowed.
 export function ImportExpenses() {
+  // The Project column is described only when there is a project to choose, as the forms do.
+  const projectsOn = Boolean(useProjectChoices()?.length);
   const { reportError, dialog } = useProblem();
   const [setup, setSetup] = useState<ExpenseImportSetup | null>(null);
   const [step, setStep] = useState<Step>("upload");
@@ -212,7 +215,7 @@ export function ImportExpenses() {
         <>
           <UploadStep
             busy={busy}
-            guide={expenseColumnGuide()}
+            guide={expenseColumnGuide(projectsOn)}
             onFile={onFile}
             onTemplate={downloadExpenseTemplate}
             rowNoun="expense"

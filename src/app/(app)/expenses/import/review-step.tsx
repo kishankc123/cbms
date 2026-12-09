@@ -4,6 +4,8 @@ import { PaymentModeSelect } from "@/components/payment-mode-select";
 import { useMemo, useState } from "react";
 import { StatusPill } from "@/components/ui/status-pill";
 import { EXPENSE_FIELDS } from "@/lib/expenses/import/fields";
+import { fieldsFor } from "@/lib/projects/import-project";
+import { useProjectChoices } from "@/components/project-select";
 import type { ExpenseImportSettings, ExpenseOverrides, ExpenseReviewResult, ExpenseReviewRow } from "@/lib/expenses/import/types";
 import type { CategoryDecision, SupplierDecision } from "@/lib/purchases/import/types";
 import { BILL_TYPE_LABEL } from "@/lib/purchases/import/values";
@@ -372,6 +374,7 @@ function CategoryGroups({ review, categoryDecisions: decisions, onCategoryDecisi
 // ------------------------------------------------------------ every row
 
 function Rows({ rows, skipRows, onSkipRows, supplierDecisions, overrides, onOverrides }: Props) {
+  const projectsOn = Boolean(useProjectChoices()?.length);
   const [editing, setEditing] = useState<number | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
@@ -491,7 +494,8 @@ function Rows({ rows, skipRows, onSkipRows, supplierDecisions, overrides, onOver
       {editing !== null && all.find((x) => x.rowNumber === editing) && (
         <RowEditor
           key={editing}
-          fields={EXPENSE_FIELDS}
+          // Project shows when there is one to choose, or the row has one to correct.
+          fields={fieldsFor(EXPENSE_FIELDS, projectsOn || Boolean(all.find((x) => x.rowNumber === editing)!.raw.project))}
           row={all.find((x) => x.rowNumber === editing)!}
           edited={Boolean(overrides[editing])}
           onClose={() => setEditing(null)}

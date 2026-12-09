@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useProblem } from "@/components/problem-dialog";
+import { useProjectChoices } from "@/components/project-select";
 import type { CheckResult, GroupDecision, ImportSettings, Overrides, ReviewResult, RunResult } from "@/lib/sales/import/types";
 import { checkImport, downloadTemplate, getImportSetup, reviewFile, runImport, undoImport, type ImportSetup } from "./actions";
 import { CheckDialog } from "./check-dialog";
@@ -29,6 +30,8 @@ function readBase64(file: Blob): Promise<string> {
 // Import Sales: Upload -> Review -> Done. The file stays in the browser and is sent with each step; the server re-reads and
 // re-checks it every time, so what is shown is always what would be posted.
 export function ImportSales() {
+  // The Project column is described only when there is a project to choose, as the forms do.
+  const projectsOn = Boolean(useProjectChoices()?.length);
   const { reportError, dialog } = useProblem();
   const [setup, setSetup] = useState<ImportSetup | null>(null);
   const [step, setStep] = useState<Step>("upload");
@@ -183,7 +186,7 @@ export function ImportSales() {
         <>
           <UploadStep
             busy={busy}
-            guide={salesColumnGuide()}
+            guide={salesColumnGuide(projectsOn)}
             onFile={onFile}
             onTemplate={downloadTemplate}
             rowNoun="invoice"
