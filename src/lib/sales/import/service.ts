@@ -15,6 +15,8 @@ import { salesVatRate } from "@/lib/sales/vat";
 import { checkRow, type CustomerState } from "./checks";
 import { IMPORT_FIELDS, type SalesColumnMapping } from "./fields";
 import { assertColumns, templateMapping, templateRows } from "@/lib/import-columns";
+import { fieldsFor, resolveImportProject } from "@/lib/projects/import-project";
+import { loadProjectLookup, projectsSheet, templateProjects } from "@/lib/projects/projects-lookup";
 import { paymentLines, readPaySlots, snapPayments } from "@/lib/import-payments";
 import type { CheckResult, CustomerGroup, GroupDecision, ImportSettings, Overrides, ReviewResult, ReviewRow, RunInput, RunResult } from "./types";
 import { bestNameMatch, normalizeName, parseAmountCell, parseBillTypeCell } from "./values";
@@ -40,7 +42,7 @@ const colIndex = (headers: string[], name: string | undefined) => (name ? header
 
 // ------------------------------------------------------------------ step 1: every row, checked
 
-type Row = ReviewRow & { customerId: string | null; newCustomerName: string | null; gross: number; payLines: { accountId: string; amount: number; modeId: string | null }[]; revenueAccountId: string | null };
+type Row = ReviewRow & { customerId: string | null; newCustomerName: string | null; gross: number; payLines: { accountId: string; amount: number; modeId: string | null }[]; revenueAccountId: string | null; projectId: string | null };
 
 async function cashBankAccountList(tenantId: string) {
   return (await buildPaymentResolver(tenantId)).accounts;
@@ -88,6 +90,7 @@ async function buildRows(tenantId: string, parsedIn: Parsed, settings: ImportSet
     db.select({ alias: customerAliases.alias, customerId: customerAliases.customerId }).from(customerAliases).where(eq(customerAliases.tenantId, tenantId)),
     getRevenueAccounts(tenantId),
   ]);
+  const projectLookup = await loadProjectLookup(tenantId);
   const revenueByText = new Map<string, string>();
   for (const a of revenueList) {
     revenueByText.set(normalizeName(a.name), a.id);
@@ -154,6 +157,7 @@ async function buildRows(tenantId: string, parsedIn: Parsed, settings: ImportSet
     const pays = readPaySlots((k) => cell(r, k), payResolver, { accountId: settings.defaultAccountId, modeId: settings.defaultModeId });
     const revenueText = cell(r, "revenue");
     const revenueId = revenueText ? revenueByText.get(normalizeName(revenueText)) ?? null : null;
+    const project = resolveImportProject(projectLookup, cell(r, "project"));
     const amount = parseAmountCell(cell(r, "amount"));
     const billTypeText = cell(r, "billType");
     const billType = parseBillTypeCell(billTypeText);
@@ -169,6 +173,7 @@ async function buildRows(tenantId: string, parsedIn: Parsed, settings: ImportSet
       pays,
       revenue: revenueText === "" ? "none" : revenueId ? "ok" : "unknown",
       revenueText,
+      projectProblem: project.problem,
       customer: state,
       duplicate: false, // set below, once the total is known
       settings: { vatRate: iso ? vatByDate.get(iso) ?? 0 : 0, defaultBillType: settings.defaultBillType, paidMode: settings.paidMode, hasDefaultAccount: Boolean(settings.defaultAccountId) },
@@ -202,6 +207,7 @@ async function buildRows(tenantId: string, parsedIn: Parsed, settings: ImportSet
       gross: check.computed?.gross ?? 0,
       payLines: check.computed ? paymentLines(snapPayments(pays, amount.value, check.computed.total), check.computed.total, settings.paidMode, { accountId: settings.defaultAccountId, modeId: settings.defaultModeId }) : [],
       revenueAccountId: revenueId ?? (settings.defaultRevenueAccountId && revenueList.some((a) => a.id === settings.defaultRevenueAccountId) ? settings.defaultRevenueAccountId : null),
+      projectId: project.id,
     });
   });
   return { rows: out, customerList };
@@ -359,6 +365,7 @@ export async function runSalesImport(ctx: { tenantId: string; userId: string }, 
       discountAmount: 0,
       billType: r.billType ?? input.settings.defaultBillType,
       revenueAccountId: r.revenueAccountId,
+      projectId: r.projectId,
       payments: r.payLines,
     }));
     try {
@@ -425,30 +432,33 @@ export async function markImportUndone(tenantId: string, importId: string) {
 
 /** A ready-to-fill workbook: the columns with two example rows, plus this organization's customers and accounts to copy names from. */
 export async function buildSalesTemplate(tenantId: string): Promise<string> {
-  const [customerList, accountList, revenueList] = await Promise.all([
+  const [customerList, accountList, revenueList, projectNames] = await Promise.all([
     db.select({ name: customers.name }).from(customers).where(eq(customers.tenantId, tenantId)).orderBy(customers.name),
     cashBankAccountList(tenantId),
     getRevenueAccounts(tenantId),
+    templateProjects(tenantId),
   ]);
+  const fields = fieldsFor(IMPORT_FIELDS, projectNames !== null);
   const wb = XLSX.utils.book_new();
   const sales = XLSX.utils.aoa_to_sheet(
-    templateRows(IMPORT_FIELDS, [
-      { date: "15/04/2083", customer: customerList[0]?.name ?? "Customer name", amount: 11300, billType: "Taxable", revenue: revenueList[0]?.name ?? "Sales Revenue", paid: 0 },
+    templateRows(fields, [
+      { date: "15/04/2083", customer: customerList[0]?.name ?? "Customer name", amount: 11300, billType: "Taxable", revenue: revenueList[0]?.name ?? "Sales Revenue", project: projectNames?.[0] ?? "", paid: 0 },
       // Paid in two parts, through two accounts
       { date: "16/04/2083", amount: 2825, billType: "Taxable", paid: 2000, account: accountList[0]?.name ?? "Cash", paid2: 825, account2: accountList[1]?.name ?? "Fonepay" },
     ])
   );
-  const wide: Partial<Record<(typeof IMPORT_FIELDS)[number]["key"], number>> = { date: 14, customer: 30, revenue: 24, account: 22, account2: 22, account3: 22, mode: 16, mode2: 16, mode3: 16 };
-  sales["!cols"] = IMPORT_FIELDS.map((f) => ({ wch: wide[f.key] ?? 13 }));
+  const wide: Partial<Record<(typeof IMPORT_FIELDS)[number]["key"], number>> = { date: 14, customer: 30, revenue: 24, project: 24, account: 22, account2: 22, account3: 22, mode: 16, mode2: 16, mode3: 16 };
+  sales["!cols"] = fields.map((f) => ({ wch: wide[f.key] ?? 13 }));
   XLSX.utils.book_append_sheet(wb, sales, "Sales");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Customers (copy names from here)"], ...customerList.map((c) => [c.name])]), "Customers");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Cash and bank accounts"], ...accountList.map((a) => [a.name])]), "Accounts");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Revenue accounts"], ...revenueList.map((a) => [a.name])]), "Revenue accounts");
+  if (projectNames) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(projectsSheet(projectNames)), "Projects");
   const payResolver = await buildPaymentResolver(tenantId);
   const payModes = payResolver.modes;
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Payment mode", "Accounts it can use (a mode with several accounts needs the account too)"], ...payModes.map((m) => [m.name, m.accounts.map((a) => a.name).join(", ")])]), "Payment modes");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(ledgerSheet(payResolver.ledger)), "Ledger accounts");
-  const guideData = XLSX.utils.aoa_to_sheet(guideSheet(salesColumnGuide()));
+  const guideData = XLSX.utils.aoa_to_sheet(guideSheet(salesColumnGuide(projectNames !== null)));
   guideData["!cols"] = [{ wch: 18 }, { wch: 11 }, { wch: 70 }, { wch: 16 }];
   XLSX.utils.book_append_sheet(wb, guideData, "Columns");
   XLSX.utils.book_append_sheet(

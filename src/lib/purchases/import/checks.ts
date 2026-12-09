@@ -7,7 +7,7 @@ import type { LineTreatment } from "@/lib/purchases/vat-lines";
 // review and the import both run this, so what you approved is what gets posted.
 
 export type PurchaseRowStatus = "ready" | "attention" | "duplicate" | "skipped";
-export type PurchaseRowIssue = "date" | "locked" | "amount" | "billType" | "paid" | "account" | "supplier" | "category";
+export type PurchaseRowIssue = "date" | "locked" | "amount" | "billType" | "paid" | "account" | "supplier" | "category" | "project";
 export type SupplierState = "none" | "matched" | "create" | "unknown" | "skipped";
 export type CategoryState = "ok" | "none" | "unknown" | "skipped";
 
@@ -26,6 +26,8 @@ export type PurchaseRowInput = {
   supplier: SupplierState;
   category: CategoryState;
   categoryText?: string;
+  /** Why the Project cell can't be used, when it can't. */
+  projectProblem?: string | null;
   duplicate: boolean;
   settings: {
     vatRate: number;
@@ -69,6 +71,7 @@ export function checkPurchaseRow(i: PurchaseRowInput): PurchaseRowCheck {
 
   if (i.category === "none") flag("category", "Choose the purchase category (a column in the file, or the default below).");
   else if (i.category === "unknown") flag("category", `"${i.categoryText ?? ""}" isn't one of your purchase categories.`);
+  if (i.projectProblem) flag("project", i.projectProblem);
 
   let computed: PurchaseRowCheck["computed"] = null;
   const amountOk = !i.amount.invalid && i.amount.value !== null && i.amount.value > 0;

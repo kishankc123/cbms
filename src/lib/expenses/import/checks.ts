@@ -7,7 +7,7 @@ import type { CategoryState, SupplierState } from "@/lib/purchases/import/checks
 // review and the import both run this, so what you approved is what gets posted.
 
 export type ExpenseRowStatus = "ready" | "attention" | "duplicate" | "skipped";
-export type ExpenseRowIssue = "date" | "locked" | "amount" | "billType" | "vat" | "tds" | "paid" | "account" | "supplier" | "category" | "dueDate" | "rule";
+export type ExpenseRowIssue = "date" | "locked" | "amount" | "billType" | "vat" | "tds" | "paid" | "account" | "supplier" | "category" | "dueDate" | "rule" | "project";
 
 export type ExpenseRowInput = {
   dateIso: string | null;
@@ -24,6 +24,8 @@ export type ExpenseRowInput = {
   supplier: SupplierState;
   category: CategoryState;
   categoryText?: string;
+  /** Why the Project cell can't be used, when it can't. */
+  projectProblem?: string | null;
   duplicate: boolean;
   settings: {
     vatRate: number;
@@ -68,6 +70,7 @@ export function checkExpenseRow(i: ExpenseRowInput): ExpenseRowCheck {
 
   if (i.category === "none") flag("category", "Choose the expense category (a column in the file, or the default below).");
   else if (i.category === "unknown") flag("category", `"${i.categoryText ?? ""}" isn't one of your expense categories.`);
+  if (i.projectProblem) flag("project", i.projectProblem);
 
   if (i.vat.invalid) flag("vat", "The VAT amount isn't a number.");
   else if ((i.vat.value ?? 0) < 0) flag("vat", "The VAT can't be negative.");

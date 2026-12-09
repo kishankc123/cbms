@@ -18,6 +18,8 @@ import { bestNameMatch, normalizeName, parseAmountCell } from "@/lib/sales/impor
 import { parseTreatmentCell } from "@/lib/purchases/vat-lines";
 import { checkPurchaseRow, type CategoryState, type SupplierState } from "./checks";
 import { PURCHASE_FIELDS, type PurchaseColumnMapping } from "./fields";
+import { fieldsFor, resolveImportProject } from "@/lib/projects/import-project";
+import { loadProjectLookup, projectsSheet, templateProjects } from "@/lib/projects/projects-lookup";
 import type {
   CategoryDecision,
   CategoryGroup,
@@ -59,7 +61,7 @@ const colIndex = (headers: string[], name: string | undefined) => (name ? header
 
 // ------------------------------------------------------------------ step 2: every row, checked
 
-type Row = PurchaseReviewRow & { vendorId: string | null; newSupplierName: string | null; categoryId: string | null; gross: number; payLines: { accountId: string; amount: number; modeId: string | null }[]; billNumber: string; description: string };
+type Row = PurchaseReviewRow & { vendorId: string | null; newSupplierName: string | null; categoryId: string | null; gross: number; payLines: { accountId: string; amount: number; modeId: string | null }[]; billNumber: string; description: string; projectId: string | null };
 type Category = { id: string; code: string; name: string };
 
 async function cashBankAccountList(tenantId: string) {
@@ -124,6 +126,7 @@ async function buildRows(
     categoryByText.set(normalizeName(c.code), c);
   }
   const categoryById = new Map(categoryList.map((c) => [c.id, c]));
+  const projectLookup = await loadProjectLookup(tenantId);
 
   const lockedByDate = new Map<string, boolean>();
   const vatByDate = new Map<string, number>();
@@ -201,6 +204,7 @@ async function buildRows(
     const iso = d?.iso ?? null;
     const billNumber = cell(r, "billNumber");
 
+    const project = resolveImportProject(projectLookup, cell(r, "project"));
     const check = checkPurchaseRow({
       dateIso: iso,
       dateNote: d?.error ?? (cell(r, "date") ? "The date can't be read." : "There is no date."),
@@ -214,6 +218,7 @@ async function buildRows(
       supplier,
       category,
       categoryText,
+      projectProblem: project.problem,
       duplicate: false,
       settings: { vatRate: iso ? vatByDate.get(iso) ?? 0 : 0, defaultBillType: settings.defaultBillType, paidMode: settings.paidMode, hasDefaultAccount: Boolean(settings.defaultAccountId) },
     });
@@ -265,6 +270,7 @@ async function buildRows(
       payLines: check.computed ? paymentLines(snapPayments(pays, amount.value, check.computed.total), check.computed.total, settings.paidMode, { accountId: settings.defaultAccountId, modeId: settings.defaultModeId }) : [],
       billNumber,
       description: cell(r, "description"),
+      projectId: project.id,
     });
   });
   return { rows: out, supplierList, categoryList };
@@ -445,6 +451,7 @@ export async function importPurchaseChunk(ctx: { tenantId: string; userId: strin
           billType: r.billType ?? input.settings.defaultBillType,
           lines: [{ description: r.description, categoryId: r.categoryId, rate: r.gross, quantity: 1, discount: 0, ...(r.treatment && r.treatment !== "taxable" ? { taxTreatment: r.treatment } : {}) }],
           payments: r.payLines,
+          projectId: r.projectId,
         },
         { importId: input.importId, takenNumbers: taken }
       );
@@ -506,30 +513,33 @@ export async function markPurchaseImportUndone(tenantId: string, importId: strin
 }
 
 export async function buildPurchaseTemplate(tenantId: string): Promise<string> {
-  const [supplierList, categoryList, accountList] = await Promise.all([
+  const [supplierList, categoryList, accountList, projectNames] = await Promise.all([
     db.select({ name: vendors.name }).from(vendors).where(eq(vendors.tenantId, tenantId)).orderBy(vendors.name),
     getCogsSubGroups(tenantId),
     cashBankAccountList(tenantId),
+    templateProjects(tenantId),
   ]);
+  const fields = fieldsFor(PURCHASE_FIELDS, projectNames !== null);
   const wb = XLSX.utils.book_new();
   const sheet = XLSX.utils.aoa_to_sheet(
-    templateRows(PURCHASE_FIELDS, [
-      { date: "15/04/2083", supplier: supplierList[0]?.name ?? "Supplier name", category: categoryList[0]?.name ?? "Category", billNumber: "B-101", description: "Office supplies", amount: 5650, billType: "VAT", vat: "Taxable", paid: 0 },
+    templateRows(fields, [
+      { date: "15/04/2083", supplier: supplierList[0]?.name ?? "Supplier name", category: categoryList[0]?.name ?? "Category", billNumber: "B-101", description: "Office supplies", amount: 5650, billType: "VAT", vat: "Taxable", project: projectNames?.[0] ?? "", paid: 0 },
       // Paid in two parts, through two accounts
       { date: "16/04/2083", category: categoryList[0]?.name ?? "Category", description: "Tea and snacks", amount: 850, billType: "No bill", paid: 500, account: accountList[0]?.name ?? "Cash", paid2: 350, account2: accountList[1]?.name ?? "Fonepay" },
     ])
   );
-  const wide: Partial<Record<(typeof PURCHASE_FIELDS)[number]["key"], number>> = { date: 14, supplier: 28, category: 24, billNumber: 14, description: 26, vat: 14, account: 22, account2: 22, account3: 22, mode: 16, mode2: 16, mode3: 16 };
-  sheet["!cols"] = PURCHASE_FIELDS.map((f) => ({ wch: wide[f.key] ?? 12 }));
+  const wide: Partial<Record<(typeof PURCHASE_FIELDS)[number]["key"], number>> = { date: 14, supplier: 28, category: 24, billNumber: 14, description: 26, vat: 14, project: 24, account: 22, account2: 22, account3: 22, mode: 16, mode2: 16, mode3: 16 };
+  sheet["!cols"] = fields.map((f) => ({ wch: wide[f.key] ?? 12 }));
   XLSX.utils.book_append_sheet(wb, sheet, "Purchases");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Suppliers (copy names from here)"], ...supplierList.map((s) => [s.name])]), "Suppliers");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Purchase categories"], ...categoryList.map((c) => [c.name])]), "Categories");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Cash and bank accounts"], ...accountList.map((a) => [a.name])]), "Accounts");
+  if (projectNames) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(projectsSheet(projectNames)), "Projects");
   const payResolver = await buildPaymentResolver(tenantId);
   const payModes = payResolver.modes;
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Payment mode", "Accounts it can use (a mode with several accounts needs the account too)"], ...payModes.map((m) => [m.name, m.accounts.map((a) => a.name).join(", ")])]), "Payment modes");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(ledgerSheet(payResolver.ledger)), "Ledger accounts");
-  const guideData = XLSX.utils.aoa_to_sheet(guideSheet(purchaseColumnGuide()));
+  const guideData = XLSX.utils.aoa_to_sheet(guideSheet(purchaseColumnGuide(projectNames !== null)));
   guideData["!cols"] = [{ wch: 18 }, { wch: 11 }, { wch: 70 }, { wch: 16 }];
   XLSX.utils.book_append_sheet(wb, guideData, "Columns");
   XLSX.utils.book_append_sheet(

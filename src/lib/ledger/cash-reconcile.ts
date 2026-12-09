@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { accounts, bankAccounts, bankReconciliationMatchJournalLines, bankReconciliationMatches, cashDifferenceExplanations, cashReconciliationLines, cashReconciliations, daybookCashCounts, expenses, journalEntries, journalLines, users } from "@/db/schema";
 import { logAuditEvent } from "@/lib/audit";
 import { todayIso } from "@/lib/calendar";
-import { postJournalEntry, reverseAllActiveEntriesForSource } from "./post";
+import { assertCanReverse, postJournalEntry, reverseAllActiveEntriesForSource } from "./post";
 import { createExpenseCore, discardExpense, type ExpenseInput } from "@/lib/expenses/expense-records";
 import { findShortExcessAccount, getOrCreateShortExcessAccount } from "./cash-short-excess";
 import { expenseTexts, withExpenseText } from "./expense-text";
@@ -338,6 +338,16 @@ export async function reopenCashBackTo(tenantId: string, userId: string, reconId
   const explained = await explainedFor(tenantId, posted.map((r) => r.id));
   const stuck = posted.find((r) => (explained.get(r.id) ?? 0) > 0);
   if (stuck) fail(`The ${Number(stuck.adjustment) < 0 ? "short" : "excess"} found at the reconciliation up to ${stuck.throughDate} has been explained. Void the expense or entry that explains it first, then reopen.`);
+  // Each short or excess must be undoable before anything is reopened: otherwise the reconciliation would end up reopened with its short still in the books.
+  const toUndo: typeof posted = [];
+  for (const r of posted) if (await adjustmentStands(tenantId, r.adjustmentEntryId)) toUndo.push(r);
+  for (const r of toUndo) {
+    try {
+      await assertCanReverse(tenantId, r.adjustmentEntryId!);
+    } catch (e) {
+      fail(`Nothing was reopened. The ${Number(r.adjustment) < 0 ? "short" : "excess"} posted at the reconciliation up to ${r.throughDate} could not be undone: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
   await db.transaction(async (tx) => {
     for (const r of chain) {
       const lines = await tx.select({ id: cashReconciliationLines.journalLineId }).from(cashReconciliationLines).where(and(eq(cashReconciliationLines.tenantId, tenantId), eq(cashReconciliationLines.reconId, r.id)));
@@ -348,12 +358,33 @@ export async function reopenCashBackTo(tenantId: string, userId: string, reconId
         .where(and(eq(cashReconciliations.id, r.id), eq(cashReconciliations.tenantId, tenantId)));
     }
   });
-  // The short or excess posted at each of them is undone, so it doesn't stay in the books or in the entries to tick.
-  for (const r of posted) {
-    if (await adjustmentStands(tenantId, r.adjustmentEntryId)) await reverseAllActiveEntriesForSource(tenantId, r.id, userId, `Undone: the cash reconciliation was reopened (${reason.trim().slice(0, 100)})`);
-  }
   for (const r of chain) await logAuditEvent({ tenantId, userId, action: "cash_reconciliation_reopened", entityType: "cash_reconciliation", entityId: r.id, after: { asOf: r.asOfDate, reason: reason.trim(), unlockedFrom: recon.asOfDate } });
+  // The short or excess posted at each of them is undone, so it doesn't stay in the books or in the entries to tick. Checked above, so this
+  // only fails on something that changed in between; the history then offers Undo short / Undo excess on it.
+  for (const r of toUndo) {
+    try {
+      await reverseAllActiveEntriesForSource(tenantId, r.id, userId, `Undone: the cash reconciliation was reopened (${reason.trim().slice(0, 100)})`);
+    } catch (e) {
+      fail(`Reopened, but the ${Number(r.adjustment) < 0 ? "short" : "excess"} posted at the reconciliation up to ${r.throughDate} could not be undone: ${e instanceof Error ? e.message : String(e)} Once that is sorted, use Undo ${Number(r.adjustment) < 0 ? "short" : "excess"} on it in the history.`);
+    }
+  }
   return { reopened: chain.length };
+}
+
+/**
+ * Undoes (reverses) the short or excess of a reconciliation that was reopened but whose short or excess is still in the books: reopening once
+ * reversed it only after the reopen was saved, so a reversal that failed left it behind. Refused while it is explained, as reopening is.
+ */
+export async function undoReopenedAdjustment(tenantId: string, userId: string, reconId: string): Promise<{ amount: number }> {
+  const [recon] = await db.select().from(cashReconciliations).where(and(eq(cashReconciliations.id, reconId), eq(cashReconciliations.tenantId, tenantId))).limit(1);
+  if (!recon) return fail("That reconciliation was not found.");
+  const word = Number(recon.adjustment) < 0 ? "short" : "excess";
+  if (recon.status !== "reopened") fail(`This reconciliation is not reopened. Reopen it to undo its ${word}.`);
+  if (Number(recon.adjustment) === 0 || !(await adjustmentStands(tenantId, recon.adjustmentEntryId))) fail(`There is no ${word} left to undo at this reconciliation.`);
+  if (((await explainedFor(tenantId, [recon.id])).get(recon.id) ?? 0) > 0) fail(`This ${word} has been explained. Void the expense or entry that explains it first, then undo it.`);
+  await reverseAllActiveEntriesForSource(tenantId, recon.id, userId, `Undone: the ${word} of a reopened cash reconciliation (up to ${recon.throughDate})`);
+  await logAuditEvent({ tenantId, userId, action: "cash_adjustment_undone", entityType: "cash_reconciliation", entityId: recon.id, after: { throughDate: recon.throughDate, adjustment: Number(recon.adjustment) } });
+  return { amount: Number(recon.adjustment) };
 }
 
 export type CashLockInfo = CashLock & { canUnlock: boolean };
@@ -403,6 +434,8 @@ export type HistoryRow = {
   status: string;
   reopenReason: string;
   latest: boolean;
+  /** Reopened, but its short or excess is still in the books: offered to be undone. */
+  stranded: boolean;
 };
 
 /** How much of each reconciliation's posted short or excess has been explained since, ignoring explanations whose expense or entry was voided. */
@@ -459,6 +492,7 @@ export async function cashHistory(tenantId: string, bankAccountId: string): Prom
       status: r.status,
       reopenReason: r.reopenReason ?? "",
       latest: r.id === latestId,
+      stranded: r.status === "reopened" && Number(r.adjustment) !== 0 && Boolean(r.adjustmentEntryId) && standing,
     };
   });
 }
