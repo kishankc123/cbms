@@ -178,6 +178,21 @@ export async function reversalDateFor(tenantId: string, originalDate: string, ac
   return (await isDateOpenForPosting(tenantId, originalDate, accountIds, { skipCash: true })) ? originalDate : todayIso();
 }
 
+/**
+ * Throws when an entry's undo could not be posted now: its VAT period is filed, or the month or fiscal year the undo would be dated in is closed.
+ * Changes nothing. It leaves out the cash-reconciliation lock, so a caller that lifts that lock itself (reopening a reconciliation) can check first.
+ */
+export async function assertCanReverse(tenantId: string, journalEntryId: string, opts: { vatLockBypass?: boolean } = {}): Promise<{ reversalDate: string }> {
+  const [before] = await db.select({ entryDate: journalEntries.entryDate, sourceType: journalEntries.sourceType }).from(journalEntries).where(and(eq(journalEntries.id, journalEntryId), eq(journalEntries.tenantId, tenantId))).limit(1);
+  if (!before) throw new Error("Journal entry not found");
+  const beforeLines = await db.select({ accountId: journalLines.accountId }).from(journalLines).where(eq(journalLines.journalEntryId, journalEntryId));
+  if (!opts.vatLockBypass) await assertVatOpenForEntry(tenantId, before.entryDate, before.sourceType, beforeLines.map((l) => l.accountId), "change");
+  const reversalDate = await reversalDateFor(tenantId, before.entryDate, beforeLines.map((l) => l.accountId));
+  await assertPeriodOpen(tenantId, reversalDate);
+  await assertFiscalYearOpen(tenantId, reversalDate);
+  return { reversalDate };
+}
+
 export async function reverseJournalEntry(
   tenantId: string,
   journalEntryId: string,
@@ -185,14 +200,10 @@ export async function reverseJournalEntry(
   memo?: string,
   opts: { vatLockBypass?: boolean } = {}
 ) {
-  const [before] = await db.select({ entryDate: journalEntries.entryDate, sourceType: journalEntries.sourceType }).from(journalEntries).where(and(eq(journalEntries.id, journalEntryId), eq(journalEntries.tenantId, tenantId))).limit(1);
-  if (!before) throw new Error("Journal entry not found");
+  const [exists] = await db.select({ id: journalEntries.id }).from(journalEntries).where(and(eq(journalEntries.id, journalEntryId), eq(journalEntries.tenantId, tenantId))).limit(1);
+  if (!exists) throw new Error("Journal entry not found");
   await assertEntriesNotCashReconciled(tenantId, [journalEntryId]);
-  const beforeLines = await db.select({ accountId: journalLines.accountId }).from(journalLines).where(eq(journalLines.journalEntryId, journalEntryId));
-  if (!opts.vatLockBypass) await assertVatOpenForEntry(tenantId, before.entryDate, before.sourceType, beforeLines.map((l) => l.accountId), "change");
-  const reversalDate = await reversalDateFor(tenantId, before.entryDate, beforeLines.map((l) => l.accountId));
-  await assertPeriodOpen(tenantId, reversalDate);
-  await assertFiscalYearOpen(tenantId, reversalDate);
+  const { reversalDate } = await assertCanReverse(tenantId, journalEntryId, opts);
   const fiscalYearId = await resolveFiscalYearId(tenantId, reversalDate);
 
   const reversed = await db.transaction(async (tx) => {
