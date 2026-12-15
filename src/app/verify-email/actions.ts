@@ -30,6 +30,6 @@ export async function resendVerification(): Promise<{ ok: boolean; error?: strin
 
   const token = await createAuthToken(user.id, "email_verification", 24 * 60 * 60 * 1000);
   const sent = await sendEmail({ to: user.email, kind: "verification", ...verificationEmail(user.name, `${appUrl()}/verify-email/${token}`) });
-  if (isDeliveryFailure(sent.status)) return { ok: false, error: `We could not send the email: ${sent.error ?? "unknown reason"} Try again in a few minutes, or contact support.` };
+  if (isDeliveryFailure(sent.status)) return { ok: false, error: "We couldn't send the email. Try again in a few minutes, or contact support." };
   return { ok: true };
 }

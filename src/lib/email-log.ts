@@ -10,18 +10,18 @@ import { EMAIL_KIND_LABEL } from "@/lib/email-log-labels";
 export { EMAIL_KIND_LABEL };
 
 /**
- * Why the person's latest verification email did not go, if it did not, so the verify banner can say so instead of leaving them
- * waiting. Only looks at the last week; null when it went, or when there is nothing to report.
+ * Whether the person's latest verification email did not go, so the verify banner can say so instead of leaving them waiting.
+ * Only looks at the last week. The reason is the provider's own text (setup advice, codes, addresses), so it stays in the log.
  */
-export async function verificationEmailProblem(email: string): Promise<string | null> {
+export async function verificationEmailFailed(email: string): Promise<boolean> {
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
   const [row] = await db
-    .select({ status: emailLog.status, error: emailLog.error })
+    .select({ status: emailLog.status })
     .from(emailLog)
     .where(and(eq(emailLog.toEmail, email.trim().toLowerCase()), eq(emailLog.kind, "verification"), gte(emailLog.createdAt, since)))
     .orderBy(desc(emailLog.createdAt))
     .limit(1);
-  return row && isDeliveryFailure(row.status) ? row.error ?? "The email could not be sent." : null;
+  return Boolean(row) && isDeliveryFailure(row.status);
 }
 
 export type EmailFilters = { status?: string; kind?: string; search?: string; page: number; pageSize: number };

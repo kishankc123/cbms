@@ -93,7 +93,7 @@ export async function lookupAccount(tenantId: string, email: string): Promise<Ac
   return { state: "none" };
 }
 
-export type AddResult = { ok: true; name: string; /** Set when the email telling them did not go: why. They are added either way. */ emailProblem?: string } | { ok: false; error: string };
+export type AddResult = { ok: true; name: string; /** The email telling them did not go. They are added either way. */ emailFailed: boolean } | { ok: false; error: string };
 
 /** Adds an existing, verified account to the organization at once, tells them by email, and leaves the in-app notice for next sign-in. */
 export async function addExistingAccount(tenantId: string, adder: { userId: string; name: string }, input: { email: string; role: RoleRow; status: "active" | "suspended" }): Promise<AddResult> {
@@ -120,7 +120,7 @@ export async function addExistingAccount(tenantId: string, adder: { userId: stri
 
   const [tenant] = await db.select({ name: tenants.companyName }).from(tenants).where(eq(tenants.id, tenantId)).limit(1);
   const sent = await sendEmail({ to: email, kind: "added_to_organization", tenantId, ...addedToOrganizationEmail(tenant?.name ?? "an organization", adder.name, input.role.name, `${appUrl()}/select-organization`) });
-  return { ok: true, name: user.name, emailProblem: isDeliveryFailure(sent.status) ? sent.error : undefined };
+  return { ok: true, name: user.name, emailFailed: isDeliveryFailure(sent.status) };
 }
 
 // ---- the person's side: being told, and being able to leave

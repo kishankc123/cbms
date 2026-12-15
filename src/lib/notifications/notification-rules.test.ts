@@ -61,17 +61,17 @@ describe("who sees what", () => {
 
 describe("verifying the email address", () => {
   it("is a Verification pending item with a Resend button, shown to the person whatever their permissions", () => {
-    const v = verifyEmailNotif(null);
+    const v = verifyEmailNotif(false);
     expect(v).toMatchObject({ key: "verify_email", group: "verify", action: "resend_verification", count: 1 });
     expect(PERSONAL_KEYS).toContain("verify_email");
     expect(NOTIF_MODULE.verify_email).toBeUndefined(); // no module permission is needed for your own email address
   });
-  it("says why the last email could not be sent, when it could not", () => {
-    expect(verifyEmailNotif("The mail service refused it.").detail).toMatch(/could not be sent: The mail service refused it/);
-    expect(verifyEmailNotif(null).detail).not.toMatch(/could not be sent/);
+  it("says when the last email could not be sent, and what to do", () => {
+    expect(verifyEmailNotif(true).detail).toMatch(/couldn't send your verification email.*Resend email.*contact support/);
+    expect(verifyEmailNotif(false).detail).not.toMatch(/couldn't send/);
   });
   it("can be marked seen like any other, and comes back unseen after a snooze", () => {
-    const list = [verifyEmailNotif(null)];
+    const list = [verifyEmailNotif(false)];
     expect(applyState(list, [{ key: "verify_email", state: "seen", snoozedUntil: null, countAt: 1 }], today)[0].seen).toBe(true);
     expect(applyState(list, [{ key: "verify_email", state: "snoozed", snoozedUntil: today, countAt: 1 }], today)[0].seen).toBe(false);
   });

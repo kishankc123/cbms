@@ -4,7 +4,7 @@ import { useState } from "react";
 import { resendVerification } from "../verify-email/actions";
 
 // Shown to a signed-in person whose email isn't verified yet: an organization can only add a verified account.
-export function VerifyEmailNotice({ emailProblem }: { emailProblem?: string | null }) {
+export function VerifyEmailNotice({ emailFailed }: { emailFailed?: boolean }) {
   const [msg, setMsg] = useState<string | null>(null);
 
   async function resend() {
@@ -14,8 +14,8 @@ export function VerifyEmailNotice({ emailProblem }: { emailProblem?: string | nu
 
   return (
     <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-      <p>Verify your email address first. We sent you a link; an organization can only add you once it is verified.</p>
-      {emailProblem && <p className="font-medium text-red-700">The verification email could not be sent: {emailProblem} Use Resend email to try again.</p>}
+      <p>Verify your email address first.{emailFailed ? "" : " We sent you a link."} An organization can only add you once it is verified.</p>
+      {emailFailed && <p className="font-medium text-red-700">We couldn&apos;t send your verification email. Try Resend email. If it still doesn&apos;t arrive, contact support.</p>}
       <p className="flex items-center gap-3">
         <button type="button" onClick={resend} className="font-medium underline">
           Resend email

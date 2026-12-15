@@ -101,14 +101,14 @@ export { plural };
 /** Kinds that belong to the person, not to an organization's books, so they need no module permission. */
 export const PERSONAL_KEYS = ["verify_email"] as const;
 
-/** The notification for a person who hasn't verified their email address. `problem` is why the last email couldn't be sent, when it couldn't. */
-export function verifyEmailNotif(problem: string | null): Notif {
+/** The notification for a person who hasn't verified their email address. `failed`: the last email couldn't be sent. */
+export function verifyEmailNotif(failed: boolean): Notif {
   return {
     key: "verify_email",
     group: "verify",
     severity: "action",
     title: "Verify your email address",
-    detail: problem ? `You can't invite other users until it is verified. The verification email could not be sent: ${problem}` : "You can't invite other users until it is verified. Check your inbox, or send the email again.",
+    detail: failed ? "We couldn't send your verification email. Try Resend email. If it still doesn't arrive, contact support." : "You can't invite other users until it is verified. Check your inbox, or send the email again.",
     href: "",
     count: 1,
     amount: null,

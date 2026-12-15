@@ -12,7 +12,7 @@ export const isEmailConfigured = () => Boolean(process.env.RESEND_API_KEY);
 
 export type EmailKind = "verification" | "password_reset" | "invitation" | "added_to_organization" | "other";
 export type EmailStatus = "sent" | "failed" | "not_configured";
-export type SendResult = { delivered: boolean; status: EmailStatus; /** Why it was not delivered, in words a person can act on. */ error?: string };
+export type SendResult = { delivered: boolean; status: EmailStatus; /** Why it was not delivered: the provider's own words, for the platform admin's email log only. Never show it to a user. */ error?: string };
 
 /**
  * An email that did not go: the provider or the network refused it, or (on the live site) no provider is set up. With no provider

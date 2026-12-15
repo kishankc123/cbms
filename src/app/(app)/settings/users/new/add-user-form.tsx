@@ -41,8 +41,8 @@ export function AddUserForm({ data }: { data: AddUserData }) {
       const r = await addUser({ email, roleId, status });
       if (!r.ok) return report(r.error, '[data-field="role"]');
       setDone(
-        r.emailProblem
-          ? { text: `${r.name} was added as ${role?.name}, but the email telling them could not be sent (${r.emailProblem}). They will still see a notice the next time they sign in.`, warning: true }
+        r.emailFailed
+          ? { text: `${r.name} was added as ${role?.name}, but we couldn't email them. They'll see a notice the next time they sign in.`, warning: true }
           : { text: `${r.name} was added as ${role?.name}. They'll see a notice and get an email.` }
       );
       setChecked(null);
@@ -60,8 +60,8 @@ export function AddUserForm({ data }: { data: AddUserData }) {
       const r = await inviteUser({ email, roleId });
       if (!r.ok) return report(r.error, '[data-field="role"]');
       setDone(
-        r.emailProblem
-          ? { text: `The invitation to ${email.trim()} was saved, but the email could not be sent (${r.emailProblem}). Send them the link below yourself.`, link: r.devLink, warning: true }
+        r.emailFailed
+          ? { text: `The invitation to ${email.trim()} was saved, but we couldn't email it. Send them the link below yourself.`, link: r.devLink, warning: true }
           : { text: `Invitation sent to ${email.trim()}.`, link: r.devLink }
       );
       setChecked(null);

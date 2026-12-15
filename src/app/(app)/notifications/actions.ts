@@ -2,7 +2,7 @@
 
 import { requireTenantSession, requireUserSession, can } from "@/lib/session";
 import { todayIso } from "@/lib/calendar";
-import { verificationEmailProblem } from "@/lib/email-log";
+import { verificationEmailFailed } from "@/lib/email-log";
 import { applyState, countsByGroup, hasCriticalUnseen, loadNotifications, loadStates, NOTIF_MODULE, PERSONAL_KEYS, saveState, sortNotifs, verifyEmailNotif, type StateAction } from "@/lib/notifications/notifications";
 
 // A person is shown a kind of notification only if they could open the screen it leads to: View on its module (and, for payroll, seeing salary
@@ -19,7 +19,7 @@ export async function getNotifications() {
   const today = todayIso();
   const [list, states, user] = await Promise.all([loadNotifications(session.tenantId, today, allowed), loadStates(session.tenantId, session.userId), requireUserSession()]);
   // Not verified yet: shown here instead of as a banner across every page.
-  if (!user.emailVerifiedAt) list.push(verifyEmailNotif(await verificationEmailProblem(user.email)));
+  if (!user.emailVerifiedAt) list.push(verifyEmailNotif(await verificationEmailFailed(user.email)));
   const items = sortNotifs(applyState(list, states, today));
   return { items, counts: countsByGroup(items), critical: hasCriticalUnseen(items) };
 }
