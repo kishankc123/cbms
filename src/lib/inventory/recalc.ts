@@ -5,8 +5,9 @@ import { assertPeriodOpen } from "@/lib/compliance/period-lock";
 import { findControlAccount } from "@/lib/ledger/control-accounts";
 import { postJournalEntry, reverseJournalEntry } from "@/lib/ledger/post";
 import { todayIso } from "@/lib/calendar";
-import { isDerived, replayCosts, type ReplayEvent } from "./cost";
-import { loadActiveEvents, recostMovement } from "./stock";
+import { isDerived, replayCosts, type ReplayEvent, type Shortfall } from "./cost";
+import { syncShortfalls } from "./shortfall";
+import { loadActiveEvents, recostMovement, type ActiveEvent } from "./stock";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -22,6 +23,9 @@ export type ItemPlan = {
   after: { quantity: number; value: number };
   lowestQuantity: number;
   lowestDate: string | null;
+  /** The history as replayed, and the cost corrections of units sold before they were bought. */
+  events: ActiveEvent[];
+  shortfalls: Shortfall[];
 };
 
 /**
@@ -52,6 +56,8 @@ export async function planItem(tenantId: string, itemId: string, override: { exc
     after: { quantity: next.finalQuantity, value: next.finalValue },
     lowestQuantity: next.lowestQuantity,
     lowestDate: next.lowestDate,
+    events: kept,
+    shortfalls: next.shortfalls,
   };
 }
 
@@ -205,15 +211,14 @@ export type RecalcResult = { items: number; changes: number };
 
 /**
  * Puts the cost of every derived movement (sales, goods returned, write-offs) right for the history as it stands — replayed in
- * date order — and books the difference in the ledger. It is what keeps backdated documents, voids and edits to opening stock
+ * date order — and books the difference in the ledger, along with the correction of units sold before they were bought (shortfall.ts). It is what keeps backdated documents, voids and edits to opening stock
  * honest. Idempotent: running it again finds nothing to do, and after an interruption it simply carries on.
  */
 export async function recalculateItems(tenantId: string, itemIds: string[], opts: { userId: string; reason: string }): Promise<RecalcResult> {
   const plans: ItemPlan[] = [];
   for (const id of [...new Set(itemIds)]) plans.push(await planItem(tenantId, id));
   const changed = plans.filter((p) => p.changes.length > 0);
-  if (changed.length === 0) return { items: 0, changes: 0 };
-  await assertPeriodOpen(tenantId, todayIso());
+  if (changed.length > 0) await assertPeriodOpen(tenantId, todayIso());
 
   const sources = new Map<string, { sourceType: string; sourceId: string }>();
   for (const plan of changed) {
@@ -232,7 +237,13 @@ export async function recalculateItems(tenantId: string, itemIds: string[], opts
     });
   }
   for (const s of sources.values()) await syncCostEntry(tenantId, s.sourceType, s.sourceId, opts.userId, opts.reason);
-  return { items: changed.length, changes: changed.reduce((s, p) => s + p.changes.length, 0) };
+  const corrected = await syncShortfalls(tenantId, plans, { ...opts, describe: (pairs) => describeSources(tenantId, pairs) });
+  for (const [itemId, cost] of corrected) {
+    const plan = plans.find((p) => p.itemId === itemId) as ItemPlan;
+    await db.insert(auditLog).values({ tenantId, userId: opts.userId, action: "inventory_recosted", entityType: "item", entityId: itemId, afterValue: { value: plan.after.value, quantity: plan.after.quantity, reason: opts.reason, movementsRecosted: 1, costChange: cost } });
+  }
+  const touched = new Set([...changed.map((p) => p.itemId), ...corrected.keys()]);
+  return { items: touched.size, changes: changed.reduce((s, p) => s + p.changes.length, 0) + corrected.size };
 }
 
 /**

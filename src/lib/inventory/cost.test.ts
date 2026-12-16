@@ -17,6 +17,45 @@ describe("cost of stock", () => {
   });
 });
 
+describe("units sold before they were bought", () => {
+  const e = (id: string, day: number, type: string, quantity: number, value = 0): ReplayEvent => ({ id, date: `2026-09-${String(day).padStart(2, "0")}`, order: day, type, quantity, value });
+
+  it("are costed at what was paid once the purchase comes in, and what is left is worth its own price", () => {
+    const r = replayCosts([e("p1", 1, "purchase", 10, 500), e("s", 5, "sale", -15), e("p2", 10, "purchase", 10, 700)], 0);
+    expect(r.values.get("s")).toBe(-750); // the sale itself keeps the cost of its day
+    expect(r.shortfalls).toEqual([{ inId: "p2", outId: "s", cost: 100 }]);
+    expect([r.finalQuantity, r.finalValue]).toEqual([5, 350]);
+  });
+
+  it("a cheaper purchase takes some cost back", () => {
+    const r = replayCosts([e("s", 5, "sale", -4), e("p", 10, "purchase", 4, 120)], 40);
+    expect(r.shortfalls).toEqual([{ inId: "p", outId: "s", cost: -40 }]);
+    expect([r.finalQuantity, r.finalValue]).toEqual([0, 0]);
+  });
+
+  it("the oldest sale is covered first, over as many purchases as it takes", () => {
+    const r = replayCosts([e("a", 1, "sale", -5), e("b", 2, "sale", -3), e("p1", 3, "purchase", 6, 300), e("p2", 4, "purchase", 5, 350)], 40);
+    expect(r.shortfalls).toEqual([
+      { inId: "p1", outId: "a", cost: 50 },
+      { inId: "p1", outId: "b", cost: 10 },
+      { inId: "p2", outId: "b", cost: 60 },
+    ]);
+    expect([r.finalQuantity, r.finalValue]).toEqual([3, 210]);
+  });
+
+  it("nothing is corrected when the price was right, or when goods sold come back", () => {
+    expect(replayCosts([e("s", 1, "sale", -5), e("p", 2, "purchase", 8, 320)], 40).shortfalls).toEqual([]);
+    const back = replayCosts([e("s", 1, "sale", -5), e("r", 2, "sales_return", 2)], 40);
+    expect([back.shortfalls.length, back.finalQuantity, back.finalValue]).toEqual([0, -3, -120]);
+  });
+
+  it("no money is lost to rounding", () => {
+    const r = replayCosts([e("a", 1, "sale", -3), e("b", 2, "sale", -4), e("p", 3, "purchase", 11, 100)], 7.77);
+    const cost = -(r.values.get("a")! + r.values.get("b")!) + r.shortfalls.reduce((s, x) => s + x.cost, 0);
+    expect(Math.round((cost + r.finalValue) * 100) / 100).toBe(100);
+  });
+});
+
 describe("replaying history in date order", () => {
   it("costs the sale at the average of what was on hand on its date", () => {
     const r = replayCosts([opening(20), buy("2026-09-10", 10, 300), sale(10)], 0);

@@ -16,6 +16,8 @@ const LABEL: Record<string, string> = {
   sale: "Sale",
   sales_return: "Sales return",
   adjustment: "Adjustment",
+  recost: "Cost corrected",
+  shortfall: "Cost corrected, sold before bought",
 };
 
 export default async function StockCardPage({ params }: { params: Promise<{ itemId: string }> }) {
@@ -28,7 +30,7 @@ export default async function StockCardPage({ params }: { params: Promise<{ item
 
   const card = await getStockCard(session.tenantId, itemId);
   // The document number behind each movement.
-  const ids = (t: string) => [...new Set(card.filter((m) => m.sourceType === t && m.sourceId).map((m) => m.sourceId as string))];
+  const ids = (t: string) => [...new Set(card.filter((m) => (m.sourceType === t || (t === "purchase" && m.sourceType === "shortfall")) && m.sourceId).map((m) => m.sourceId as string))];
   const [inv, bills, srs, prs] = await Promise.all([
     ids("sale").length ? db.select({ id: salesInvoices.id, n: salesInvoices.invoiceNumber }).from(salesInvoices).where(and(eq(salesInvoices.tenantId, session.tenantId), inArray(salesInvoices.id, ids("sale")))) : [],
     ids("purchase").length ? db.select({ id: purchaseBills.id, n: purchaseBills.billNumber }).from(purchaseBills).where(and(eq(purchaseBills.tenantId, session.tenantId), inArray(purchaseBills.id, ids("purchase")))) : [],

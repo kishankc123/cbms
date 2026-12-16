@@ -73,3 +73,14 @@ export async function getCogsSubGroups(tenantId: string) {
     .where(and(eq(accounts.tenantId, tenantId), eq(accounts.parentAccountId, cogs.id)))
     .orderBy(accounts.code);
 }
+
+// Stock written up or down lands here: a gain is income to the business (credit), a loss is an expense (debit).
+export async function getOrCreateInventoryAdjustmentAccount(tenantId: string) {
+  const existing = await findControlAccount(tenantId, ["5920"], "Inventory Adjustment");
+  if (existing) return existing;
+  const [created] = await db
+    .insert(accounts)
+    .values({ tenantId, code: "5920", name: "Inventory Adjustments", category: "expense", subCategory: "Indirect expenses" })
+    .returning();
+  return created;
+}

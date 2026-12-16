@@ -81,7 +81,9 @@ export const stockMovements = pgTable("stock_movements", {
   tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
   itemId: uuid("item_id").notNull().references(() => items.id),
   movementDate: date("movement_date").notNull(),
-  // opening | purchase | purchase_return | sale | sales_return | adjustment | recost
+  // opening | purchase | purchase_return | sale | sales_return | adjustment | recost | shortfall
+  // "shortfall" (quantity 0, only a value): units sold before they were bought, now costed at what was paid. sourceId is the document that brought the
+  // goods in, and the cost account and project are those of the sale.
   type: text("type").notNull(),
   quantity: numeric("quantity", { precision: 18, scale: 3 }).notNull(),
   value: numeric("value", { precision: 18, scale: 2 }).notNull(),

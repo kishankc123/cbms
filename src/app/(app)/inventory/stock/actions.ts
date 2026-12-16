@@ -4,28 +4,17 @@ import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { accounts, items } from "@/db/schema";
+import { items } from "@/db/schema";
 import { requireTenantSession, can } from "@/lib/session";
 import { assertPeriodOpen } from "@/lib/compliance/period-lock";
 import { postJournalEntry, reverseAllActiveEntriesForSource } from "@/lib/ledger/post";
-import { findControlAccount } from "@/lib/ledger/control-accounts";
+import { findControlAccount, getOrCreateInventoryAdjustmentAccount } from "@/lib/ledger/control-accounts";
 import { assertInventoryDate, assertStockTimeline, moveStock, unwindStock } from "@/lib/inventory/stock";
 import { recalculateAfter } from "@/lib/inventory/recalc";
 import { todayIso } from "@/lib/calendar";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
-
-// Stock written up or down lands here: a gain is income to the business (credit), a loss is an expense (debit).
-async function getOrCreateInventoryAdjustmentAccount(tenantId: string) {
-  const existing = await findControlAccount(tenantId, ["5920"], "Inventory Adjustment");
-  if (existing) return existing;
-  const [created] = await db
-    .insert(accounts)
-    .values({ tenantId, code: "5920", name: "Inventory Adjustments", category: "expense", subCategory: "Indirect expenses" })
-    .returning();
-  return created;
-}
 
 function checkDate(date: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(new Date(date + "T00:00:00Z").getTime())) throw new Error("Enter a valid date");

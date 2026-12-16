@@ -38,6 +38,7 @@ export function ConsumablePurchaseTabs({
   cashBankAccounts,
   vendorBalances,
   vatRate,
+  stockItemNames,
 }: {
   vendors: Vendor[];
   bills: Bill[];
@@ -50,6 +51,8 @@ export function ConsumablePurchaseTabs({
   cashBankAccounts: CashBankGroup[];
   vendorBalances: Record<string, number>;
   vatRate: number;
+  /** Items whose stock is kept: a line naming one gets a note. */
+  stockItemNames: string[];
 }) {
   const [tab, setTab] = useState<TabId>("invoices");
   const [editingBillId, setEditingBillId] = useState<string | null>(null);
@@ -96,6 +99,7 @@ export function ConsumablePurchaseTabs({
           cashBankAccounts={cashBankAccounts}
           vendorBalances={vendorBalances}
           vatRate={vatRate}
+          stockItemNames={stockItemNames}
           onDirtyChange={setDirty}
           onFinished={() => setTab("invoices")}
         />
@@ -117,6 +121,7 @@ export function ConsumablePurchaseTabs({
           cashBankAccounts={cashBankAccounts}
           vendorBalances={vendorBalances}
           vatRate={vatRate}
+          stockItemNames={stockItemNames}
           onClose={() => setEditingBillId(null)}
         />
       )}

@@ -32,7 +32,7 @@ export function StockSettingsPanel({ allowNegativeStock }: { allowNegativeStock:
           <span className="font-medium text-gray-900">Allow selling more than is in stock</span>
           <span className="mt-0.5 block text-xs text-gray-500">
             When off (recommended), a sale that would take an item below zero is refused, naming the item. When on, the sale goes through and the item shows
-            negative stock until it is purchased; goods beyond what was on hand are costed at the item&apos;s average cost (its standard purchase price if none is on hand).
+            negative stock until it is purchased; goods beyond what was on hand are costed at the item&apos;s average cost (its standard purchase price if none is on hand). When the purchase is entered, the difference from what was paid goes to cost of goods sold on the purchase date.
           </span>
         </span>
       </label>

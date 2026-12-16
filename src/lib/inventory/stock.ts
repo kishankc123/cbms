@@ -211,13 +211,21 @@ export async function recostMovement(tenantId: string, ctx: Omit<StockCtx, "type
   });
 }
 
+/** Moves the corrected cost of units sold before they were bought out of an item's stock value (`cost` is what is added to cost; negative takes some back). */
+export async function moveShortfall(tenantId: string, ctx: Omit<StockCtx, "type" | "sourceType">, itemId: string, costAccountId: string, cost: number) {
+  await db.transaction(async (tx) => {
+    await lockItem(tx, tenantId, itemId);
+    await applyMovement(tx, tenantId, { ...ctx, type: "shortfall", sourceType: "shortfall" }, itemId, 0, round2(-cost), { costAccountId });
+  });
+}
+
 // ---------------------------------------------------------------------------------------------------------------- history
 
-export type ActiveEvent = ReplayEvent & { sourceType: string | null; sourceId: string | null; movementId: string };
+export type ActiveEvent = ReplayEvent & { sourceType: string | null; sourceId: string | null; movementId: string; costAccountId: string | null; costProjectId: string | null };
 
 /**
  * An item's movements that are still in force, ready to replay: an undone movement and its undoing cancel out and are left out, and
- * any re-costing of a movement is folded into its value.
+ * any re-costing of a movement is folded into its value. Shortfall corrections are left out: the replay works them out again.
  */
 export async function loadActiveEvents(tenantId: string, itemId: string): Promise<ActiveEvent[]> {
   const rows = await db.select().from(stockMovements).where(and(eq(stockMovements.tenantId, tenantId), eq(stockMovements.itemId, itemId)));
@@ -227,8 +235,8 @@ export async function loadActiveEvents(tenantId: string, itemId: string): Promis
     if (r.recostOfId && !r.reversalOfId && !undone.has(r.id)) recosted.set(r.recostOfId, (recosted.get(r.recostOfId) ?? 0) + Number(r.value));
   }
   return rows
-    .filter((r) => !r.reversalOfId && !r.recostOfId && !undone.has(r.id))
-    .map((r) => ({ id: r.id, movementId: r.id, date: r.movementDate, order: r.createdAt.getTime(), type: r.type, quantity: Number(r.quantity), value: round2(Number(r.value) + (recosted.get(r.id) ?? 0)), sourceType: r.sourceType, sourceId: r.sourceId }));
+    .filter((r) => !r.reversalOfId && !r.recostOfId && r.type !== "shortfall" && !undone.has(r.id))
+    .map((r) => ({ id: r.id, movementId: r.id, date: r.movementDate, order: r.createdAt.getTime(), type: r.type, quantity: Number(r.quantity), value: round2(Number(r.value) + (recosted.get(r.id) ?? 0)), sourceType: r.sourceType, sourceId: r.sourceId, costAccountId: r.costAccountId, costProjectId: r.costProjectId }));
 }
 
 // Refused only when the change makes the lowest point WORSE than it already is — history that was already negative (from when
@@ -309,6 +317,13 @@ export async function unwindStock(tenantId: string, ctx: Omit<StockCtx, "type">,
     }
   });
   return active.length;
+}
+
+/** The names of the items whose stock is kept; none with Track COGS off. */
+export async function getStockItemNames(tenantId: string): Promise<string[]> {
+  if (!(await getTrackInventory(tenantId))) return [];
+  const rows = await db.select({ name: items.name }).from(items).where(and(eq(items.tenantId, tenantId), eq(items.inventoryTracking, true), eq(items.isActive, true)));
+  return rows.map((r) => r.name);
 }
 
 /** Whether stock was ever kept: anything has moved. */
