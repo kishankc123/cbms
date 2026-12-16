@@ -55,6 +55,9 @@ export const items = pgTable("items", {
   // Once a sale posts, the journal line already carries whatever account was resolved at that moment — the
   // journal itself is the historical record, so changing this later can never rewrite a past invoice's posting.
   revenueAccountId: uuid("revenue_account_id").references(() => accounts.id),
+  // The Cost of Goods Sold group this item's cost goes to when it is sold. Null = Cost of Goods Sold itself. Changing it only affects later sales:
+  // each stock movement keeps the account its cost was posted to.
+  cogsAccountId: uuid("cogs_account_id").references(() => accounts.id, { onDelete: "set null" }),
   unitId: uuid("unit_id").references(() => itemUnits.id),
   categoryId: uuid("category_id").references(() => itemCategories.id),
   // The item's standard prices: what new purchase / sales lines start with. They are NOT the cost of stock — the cost is
@@ -87,6 +90,10 @@ export const stockMovements = pgTable("stock_movements", {
   reversalOfId: uuid("reversal_of_id"),
   // A "recost" movement (quantity 0, only a value) that corrects the cost of an earlier movement after history changed.
   recostOfId: uuid("recost_of_id"),
+  // Where the cost of a sale, a sales return or a project issue was posted, so a later re-costing corrects the same account and project. Null on
+  // other movements and on those made before this was kept.
+  costAccountId: uuid("cost_account_id"),
+  costProjectId: uuid("cost_project_id"),
   note: text("note"),
   createdBy: uuid("created_by"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

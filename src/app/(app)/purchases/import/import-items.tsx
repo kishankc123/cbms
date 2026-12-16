@@ -33,6 +33,7 @@ export function ImportItems() {
   const { report, dialog } = useProblem();
   const fileInput = useRef<HTMLInputElement>(null);
   const [accounts, setAccounts] = useState<{ id: string; name: string }[]>([]);
+  const [purchaseGroups, setPurchaseGroups] = useState<{ id: string; name: string }[]>([]);
   const [file, setFile] = useState<{ name: string; base64: string } | null>(null);
   const [settings, setSettings] = useState<ItemImportSettings>({ defaultBillType: "no_bill", defaultAccountId: null, createSuppliers: true });
   const [review, setReview] = useState<ItemImportReview | null>(null);
@@ -42,7 +43,10 @@ export function ImportItems() {
   const [result, setResult] = useState<{ created: number; failed: { invoiceNumber: string; error: string }[] } | null>(null);
 
   useEffect(() => {
-    getItemImportSetup().then((s) => setAccounts(s.accounts)).catch(() => {});
+    getItemImportSetup().then((s) => {
+      setAccounts(s.accounts);
+      setPurchaseGroups(s.purchaseGroups);
+    }).catch(() => {});
   }, []);
 
   async function check(next: { name: string; base64: string }, s: ItemImportSettings) {
@@ -157,6 +161,18 @@ export function ImportItems() {
               ))}
             </Select>
           </Field>
+          {purchaseGroups.length > 0 && (
+            <Field label="Purchase group, when the file names none">
+              <Select value={settings.defaultGroupId ?? ""} onChange={(e) => change({ defaultGroupId: e.target.value || null })}>
+                <option value="">No default group</option>
+                {purchaseGroups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
           <label className="flex items-end gap-2 pb-1.5 text-[13px] text-ink">
             <input type="checkbox" checked={settings.createSuppliers} onChange={(e) => change({ createSuppliers: e.target.checked })} />
             Create suppliers that are not in your list

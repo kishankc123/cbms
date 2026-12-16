@@ -30,6 +30,7 @@ export function ItemAddForm({
   groups = [],
   categories = [],
   accounts = [],
+  costGroups = [],
   onCreated,
   onFinished,
   embedded,
@@ -42,6 +43,8 @@ export function ItemAddForm({
   groups?: Group[];
   categories?: Category[];
   accounts?: Account[];
+  /** The groups under Cost of Goods Sold: where the cost of this item goes when it is sold. */
+  costGroups?: Account[];
   /** Called with the saved item (used when the form is opened from a sales/purchase screen). */
   onCreated?: (item: CreatedItem) => void;
   /** A new item was saved and the person is finished adding: go back to the list. */
@@ -58,6 +61,7 @@ export function ItemAddForm({
   const [inventoryTracking, setInventoryTracking] = useState(true);
   const [billingType, setBillingType] = useState<BillingType>("one_time");
   const [revenueAccountId, setRevenueAccountId] = useState("");
+  const [cogsAccountId, setCogsAccountId] = useState("");
   const [purchasePrice, setPurchasePrice] = useState("");
   const [sellingPrice, setSellingPrice] = useState("");
   const [purchaseVat, setPurchaseVat] = useState<LineTreatment>("taxable");
@@ -91,6 +95,7 @@ export function ItemAddForm({
       setInventoryTracking(true);
       setBillingType("one_time");
       setRevenueAccountId("");
+      setCogsAccountId("");
     }
   }
 
@@ -101,7 +106,7 @@ export function ItemAddForm({
     }
     setSaving(true);
     try {
-      const created = await createItem({ name, itemType, inventoryTracking, billingType, revenueAccountId: revenueAccountId || null, unitId, categoryId, purchasePrice: purchase, sellingPrice: selling, purchaseVatTreatment: purchaseVat });
+      const created = await createItem({ name, itemType, inventoryTracking, billingType, revenueAccountId: revenueAccountId || null, cogsAccountId: cogsAccountId || null, unitId, categoryId, purchasePrice: purchase, sellingPrice: selling, purchaseVatTreatment: purchaseVat });
       if (onCreated) {
         resetForm(false);
         onCreated(created);
@@ -230,6 +235,23 @@ export function ItemAddForm({
             )}
           </>
         )}
+            {tracked && costGroups.length > 0 && (
+              <div>
+                <label className="block text-xs text-gray-500 mb-1">Cost group when sold</label>
+                <select
+                  value={cogsAccountId}
+                  onChange={(e) => setCogsAccountId(e.target.value)}
+                  className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent w-full"
+                >
+                  <option value="">Use default (Cost of Goods Sold)</option>
+                  {costGroups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
         {tracked && (
           <div>
             <label className="block text-xs text-gray-500 mb-1">VAT when bought</label>

@@ -85,8 +85,7 @@ export async function postStockIssue(tenantId: string, userId: string, input: St
     await assertStockTimeline(tenantId, { add: lines.map((l) => ({ itemId: l.itemId, date: input.date, quantity: -l.quantity })) });
   }
 
-  const [cogs, inventory] = await Promise.all([findControlAccount(tenantId, ["5000"], "Cost of Goods Sold"), findControlAccount(tenantId, ["1200"], "Inventory")]);
-  if (!cogs) throw new Error("No Cost of Goods Sold account found — add one to the Chart of Accounts first");
+  const inventory = await findControlAccount(tenantId, ["1200"], "Inventory");
   if (!inventory) throw new Error("No Inventory account found — add one to the Chart of Accounts first");
   const [project] = await db.select({ name: projects.name }).from(projects).where(and(eq(projects.id, input.projectId), eq(projects.tenantId, tenantId))).limit(1);
 
@@ -95,11 +94,13 @@ export async function postStockIssue(tenantId: string, userId: string, input: St
   const ctx = { date: input.date, sourceType: "adjustment", sourceId, userId, note: `${out ? "Issued to" : "Returned from"} project ${project?.name ?? ""}`.trim() };
   const moved: StockIssueLine[] = [];
   let total = 0;
+  const costs = new Map<string, number>();
   try {
     for (const l of lines) {
-      const res = await moveStock(tenantId, { ...ctx, type: "adjustment" }, [out ? { itemId: l.itemId, quantity: -l.quantity } : { itemId: l.itemId, quantity: l.quantity, ...(l.unitCost != null ? { value: round2(l.quantity * l.unitCost) } : {}) }], { allowNegative: !out });
+      const res = await moveStock(tenantId, { ...ctx, type: "adjustment", costed: true, costProjectId: input.projectId }, [out ? { itemId: l.itemId, quantity: -l.quantity } : { itemId: l.itemId, quantity: l.quantity, ...(l.unitCost != null ? { value: round2(l.quantity * l.unitCost) } : {}) }], { allowNegative: !out });
       const value = Math.abs(res.value);
       total = round2(total + value);
+      for (const [account, amount] of res.costs) costs.set(account, round2((costs.get(account) ?? 0) + amount));
       moved.push({ itemId: l.itemId, quantity: l.quantity, cost: value });
     }
     if (total > 0) {
@@ -113,7 +114,7 @@ export async function postStockIssue(tenantId: string, userId: string, input: St
         createdBy: userId,
         projectId: input.projectId,
         lines: [
-          { accountId: cogs.id, ...(out ? { debitAmount: total } : { creditAmount: total }), description: `${out ? "Issued to" : "Returned from"} project ${number}` },
+          ...[...costs].filter(([, amount]) => amount > 0).map(([accountId, amount]) => ({ accountId, ...(out ? { debitAmount: amount } : { creditAmount: amount }), description: `${out ? "Issued to" : "Returned from"} project ${number}` })),
           { accountId: inventory.id, ...(out ? { creditAmount: total } : { debitAmount: total }), description: `${out ? "Issued to" : "Returned from"} project ${number}` },
         ],
       });

@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { PurchaseReturnForm } from "./return-form";
+import type { PurchaseGroups } from "@/lib/ledger/cost-groups";
 import { PurchaseReturnsTable } from "./returns-table";
 import { ConfirmDialog } from "../../sales/confirm-dialog";
 
@@ -20,6 +21,8 @@ export function PurchaseReturnTabs({
   items,
   trackCogs,
   hasOldStock,
+  groups,
+  lastGroups,
   suggestions,
   vatRate,
   noteList,
@@ -30,6 +33,8 @@ export function PurchaseReturnTabs({
   items: Item[];
   trackCogs: boolean;
   hasOldStock: boolean;
+  groups: PurchaseGroups;
+  lastGroups: Record<string, string>;
   suggestions: Item[];
   vatRate: number;
   noteList: Note[];
@@ -65,7 +70,7 @@ export function PurchaseReturnTabs({
 
       {tab === "notes" && yearNote}
       {tab === "notes" && <PurchaseReturnsTable noteList={noteList} vendorById={vendorById} />}
-      {tab === "new" && <PurchaseReturnForm vendors={vendors} items={items} trackCogs={trackCogs} hasOldStock={hasOldStock} suggestions={suggestions} vatRate={vatRate} onDirtyChange={setDirty} />}
+      {tab === "new" && <PurchaseReturnForm vendors={vendors} items={items} trackCogs={trackCogs} hasOldStock={hasOldStock} groups={groups} lastGroups={lastGroups} suggestions={suggestions} vatRate={vatRate} onDirtyChange={setDirty} />}
 
       {pendingTab && (
         <ConfirmDialog

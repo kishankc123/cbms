@@ -16,7 +16,7 @@ export function saleStockMethod(saved: { movedStock: boolean; namesStockItem: bo
 
 /**
  * A saved stockable purchase is either entered with items (its value is in Inventory, and quantities in stock) or typed as text (its value is in a
- * Purchases account). One still waiting for its items is on the way to being the first kind.
+ * purchase group). One still waiting for its items is on the way to being the first kind.
  */
 export function isItemPurchase(saved: { detailsPending: boolean; lineItems: { itemId?: string | null }[] | null }): boolean {
   return saved.detailsPending || (saved.lineItems ?? []).some((l) => Boolean(l.itemId));

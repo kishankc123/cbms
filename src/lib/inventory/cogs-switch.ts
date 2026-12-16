@@ -7,6 +7,8 @@ import { postJournalEntry, reverseJournalEntry } from "@/lib/ledger/post";
 import { assertPeriodOpen } from "@/lib/compliance/period-lock";
 import { formatDate, todayIso } from "@/lib/calendar";
 import { takeOutAllStock } from "./stock";
+import { ensurePurchaseGroups, type PurchaseGroups } from "@/lib/ledger/cost-groups";
+import { listWaitingPurchases } from "@/lib/purchases/pending-to-groups";
 import { isItemPurchase } from "./record-method";
 
 // Turning Track COGS off: what is in the books already, and (only if asked) moving the Inventory balance to cost. Plain server helpers: the settings
@@ -19,6 +21,9 @@ export type CogsSwitchSummary = {
   itemPurchases: number;
   /** Purchases recorded by amount whose items are still to be added. */
   pendingPurchases: number;
+  /** What they hold, and the groups they can be recorded in. */
+  pendingAmount: number;
+  groups: PurchaseGroups;
   /** Sales invoices that took goods out of stock, so they carry a cost of goods sold. */
   stockSales: number;
   /** The Inventory account's balance. */
@@ -33,7 +38,7 @@ async function inventoryAccount(tenantId: string) {
 
 export async function getCogsSwitchSummary(tenantId: string): Promise<CogsSwitchSummary> {
   const inventory = await inventoryAccount(tenantId);
-  const [bills, sales, [lastMove], ledger] = await Promise.all([
+  const [bills, sales, [lastMove], ledger, waiting, groups] = await Promise.all([
     db
       .select({ detailsPending: purchaseBills.detailsPending, lineItems: purchaseBills.lineItems })
       .from(purchaseBills)
@@ -51,11 +56,15 @@ export async function getCogsSwitchSummary(tenantId: string): Promise<CogsSwitch
           .innerJoin(journalEntries, eq(journalEntries.id, journalLines.journalEntryId))
           .where(and(eq(journalEntries.tenantId, tenantId), eq(journalLines.accountId, inventory.id)))
       : Promise.resolve([] as { balance: string; date: string | null }[]),
+    listWaitingPurchases(tenantId),
+    ensurePurchaseGroups(tenantId),
   ]);
   const dates = [lastMove?.date ?? null, ledger[0]?.date ?? null].filter((d): d is string => Boolean(d)).sort();
   return {
     itemPurchases: bills.filter((b) => !b.detailsPending && isItemPurchase(b)).length,
-    pendingPurchases: bills.filter((b) => b.detailsPending).length,
+    pendingPurchases: waiting.length,
+    pendingAmount: round2(waiting.reduce((s, w) => s + w.amount, 0)),
+    groups,
     stockSales: sales.length,
     inventoryBalance: round2(Number(ledger[0]?.balance ?? 0)),
     earliestMoveDate: dates.at(-1) ?? null,

@@ -1,6 +1,6 @@
 import { and, eq, gte, inArray, like, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { accounts, journalEntries, journalLines } from "@/db/schema";
+import { accounts, journalEntries, journalLines, purchaseBills } from "@/db/schema";
 import { addMonths, type CalendarSystem } from "@/lib/calendar";
 import { getInventorySettings } from "@/lib/inventory/stock";
 import { buildPerformance, lastYearRange, previousRange, type DayAmounts, type PerformanceView } from "./performance-rules";
@@ -32,7 +32,8 @@ async function cogsAccountIds(tenantId: string, includeStockLosses: boolean): Pr
 /**
  * Revenue, cost of goods sold and other expenses by day, from the ledger, for the period, the period before, the same period a year ago and the
  * last twelve months (whichever reaches furthest back): one grouped query, then the rules work out the comparisons and the expectation.
- * With Track COGS off, what purchase bills and purchase returns put on expense accounts (not VAT that is claimed back) is shown as Purchases, in the
+ * With Track COGS off, what purchase bills and purchase returns put on expense accounts (not VAT that is claimed back), including the vouchers that moved
+ * a bill out of "awaiting item details" (they carry the bill as their source), is shown as Purchases, in the
  * place cost of goods sold takes otherwise. Anything older posted to cost of goods sold by a sale is counted with the other expenses, once, so profit
  * stays right.
  */
@@ -45,7 +46,7 @@ export async function loadPerformance(tenantId: string, range: { from: string; t
   const latest = range.to;
 
   const isCogs = cogsIds.length > 0 ? inArray(accounts.id, cogsIds) : sql`false`;
-  const secondFigure = settings.trackInventory ? isCogs : sql`${journalEntries.sourceType} in ('purchase', 'purchase_return')`;
+  const secondFigure = settings.trackInventory ? isCogs : sql`(${journalEntries.sourceType} in ('purchase', 'purchase_return') or (${journalEntries.sourceType} = 'manual' and ${journalEntries.sourceId} in (select ${purchaseBills.id} from ${purchaseBills} where ${purchaseBills.tenantId} = ${tenantId})))`;
   const cls = sql<string>`case when ${accounts.category} = 'income' then 'revenue' when ${secondFigure} then 'cogs' else 'expense' end`;
   const grouped = await db
     .select({ day: journalEntries.entryDate, cls, debit: sql<string>`sum(${journalLines.debitAmount})`, credit: sql<string>`sum(${journalLines.creditAmount})` })

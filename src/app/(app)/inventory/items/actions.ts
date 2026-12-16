@@ -6,6 +6,8 @@ import { db } from "@/db";
 import { accounts, items, itemUnits, itemGroups, itemCategories, purchaseBills, purchaseReturns, salesInvoices, salesReturns, stockMovements } from "@/db/schema";
 import { isTreatment } from "@/lib/purchases/vat-lines";
 import { requireTenantSession, can } from "@/lib/session";
+import { getCostGroups } from "@/lib/ledger/cost-groups";
+import { getCogsSubGroups } from "@/lib/ledger/control-accounts";
 
 export type ItemType = "product" | "service" | "saas" | "other";
 const ITEM_TYPES: ItemType[] = ["product", "service", "saas", "other"];
@@ -24,6 +26,8 @@ export type ItemInput = {
   billingType?: BillingType;
   /** Null/omitted = post to the tenant's default Sales Revenue account, same as every item before this existed. */
   revenueAccountId?: string | null;
+  /** The Cost of Goods Sold group its cost goes to when sold. Null/omitted = Cost of Goods Sold itself. Only for an item whose stock is kept. */
+  cogsAccountId?: string | null;
   unitId: string;
   categoryId: string;
   purchasePrice: number;
@@ -76,6 +80,7 @@ async function checkItem(tenantId: string, input: ItemInput, excludeItemId?: str
     const [a] = await db.select({ id: accounts.id, code: accounts.code }).from(accounts).where(and(eq(accounts.id, input.revenueAccountId), eq(accounts.tenantId, tenantId), eq(accounts.category, "income"))).limit(1);
     if (!a || CONTRA_REVENUE_CODES.includes(a.code)) throw new Error("Revenue account not found");
   }
+  if (input.cogsAccountId && !(await getCogsSubGroups(tenantId)).some((g) => g.id === input.cogsAccountId)) throw new Error("Choose one of the groups under Cost of Goods Sold");
   const same = await db
     .select({ id: items.id })
     .from(items)
@@ -120,6 +125,7 @@ export async function createItem(input: ItemInput): Promise<CreatedItem> {
         inventoryTracking,
         billingType,
         revenueAccountId: input.revenueAccountId || null,
+        cogsAccountId: inventoryTracking ? input.cogsAccountId || null : null,
         unitId: input.unitId || null,
         categoryId: itemType === "product" ? input.categoryId || null : null,
         // Purchase price is a cost basis — meaningless (and never used) unless this item actually tracks stock.
@@ -152,13 +158,14 @@ export async function listRevenueAccountOptions() {
 export async function getItemFormOptions() {
   const session = await requireTenantSession();
   if (!can(session, "inventory", "view")) throw new Error("Not permitted");
-  const [units, groups, categories, revenueAccounts] = await Promise.all([
+  const [units, groups, categories, revenueAccounts, costGroups] = await Promise.all([
     db.select({ id: itemUnits.id, name: itemUnits.name }).from(itemUnits).where(eq(itemUnits.tenantId, session.tenantId)).orderBy(itemUnits.name),
     db.select({ id: itemGroups.id, name: itemGroups.name }).from(itemGroups).where(eq(itemGroups.tenantId, session.tenantId)).orderBy(itemGroups.name),
     db.select({ id: itemCategories.id, name: itemCategories.name, groupId: itemCategories.groupId }).from(itemCategories).where(eq(itemCategories.tenantId, session.tenantId)).orderBy(itemCategories.name),
     listRevenueAccountOptions(),
+    getCostGroups(session.tenantId),
   ]);
-  return { units, groups, categories, revenueAccounts };
+  return { units, groups, categories, revenueAccounts, costGroups };
 }
 
 // itemType is never in the update: it decides what an item IS to inventory and accounting, so it's fixed at
@@ -191,6 +198,7 @@ export async function updateItem(input: ItemInput & { itemId: string }) {
         inventoryTracking,
         billingType: resolveBillingType(input.billingType),
         revenueAccountId: input.revenueAccountId || null,
+        ...(input.cogsAccountId !== undefined || !inventoryTracking ? { cogsAccountId: inventoryTracking ? input.cogsAccountId || null : null } : {}),
         unitId: input.unitId || null,
         categoryId: existing.itemType === "product" ? input.categoryId || null : null,
         purchasePrice: inventoryTracking ? round2(input.purchasePrice || 0).toFixed(2) : "0",

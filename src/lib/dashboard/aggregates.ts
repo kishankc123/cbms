@@ -203,7 +203,9 @@ export async function needsAttention(tenantId: string, asOfIso: string): Promise
   }
 
   const pendingDetailsCount = Number(pendingDetailsRow?.count ?? 0);
-  if (pendingDetailsCount > 0) {
+  if (pendingDetailsCount > 0 && invSettings?.trackInventory === false) {
+    items_.push({ id: "details_pending", label: `${pendingDetailsCount} purchase${pendingDetailsCount === 1 ? "" : "s"} not in your purchases total yet`, detail: "Open Stockable purchase and choose Record as purchases", severity: "action", count: pendingDetailsCount, amount: round2(num(pendingDetailsRow?.amount)) });
+  } else if (pendingDetailsCount > 0) {
     items_.push({ id: "details_pending", label: `${pendingDetailsCount} purchase${pendingDetailsCount === 1 ? "" : "s"} waiting for item details`, detail: "Recorded by amount: add the items so stock and cost are right", severity: "action", count: pendingDetailsCount, amount: round2(num(pendingDetailsRow?.amount)) });
   }
 

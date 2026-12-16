@@ -4,6 +4,7 @@ import { inventorySettings, items, stockMovements, tenants } from "@/db/schema";
 import { allocateProportional } from "./allocate";
 import { EPS, issueCost, replayCosts, unitCostOf, type MovementType, type ReplayEvent } from "./cost";
 import { formatDate } from "@/lib/calendar";
+import { costAccountResolver } from "@/lib/ledger/cost-groups";
 
 export { allocateProportional };
 export type { MovementType };
@@ -16,6 +17,10 @@ export type StockCtx = {
   sourceId: string;
   userId?: string | null;
   note?: string | null;
+  /** The cost of these goods is posted to each item's Cost of Goods Sold group. Always so for a sale and a sales return. */
+  costed?: boolean;
+  /** The project that cost is on. */
+  costProjectId?: string | null;
 };
 
 /**
@@ -121,7 +126,7 @@ async function lockItem(tx: Tx, tenantId: string, itemId: string): Promise<ItemR
   return item;
 }
 
-async function applyMovement(tx: Tx, tenantId: string, ctx: StockCtx, itemId: string, quantity: number, value: number, links: { reversalOfId?: string; recostOfId?: string } = {}) {
+async function applyMovement(tx: Tx, tenantId: string, ctx: StockCtx, itemId: string, quantity: number, value: number, links: { reversalOfId?: string; recostOfId?: string; costAccountId?: string | null } = {}) {
   await tx
     .update(items)
     .set({ stockQuantity: sql`${items.stockQuantity} + ${quantity}`, stockValue: sql`${items.stockValue} + ${value}` })
@@ -137,6 +142,8 @@ async function applyMovement(tx: Tx, tenantId: string, ctx: StockCtx, itemId: st
     sourceId: ctx.sourceId,
     reversalOfId: links.reversalOfId ?? null,
     recostOfId: links.recostOfId ?? null,
+    costAccountId: links.costAccountId ?? null,
+    costProjectId: links.costAccountId ? (ctx.costProjectId ?? null) : null,
     note: ctx.note ?? null,
     createdBy: ctx.userId ?? null,
   });
@@ -146,27 +153,31 @@ async function applyMovement(tx: Tx, tenantId: string, ctx: StockCtx, itemId: st
  * Records the movement of stock for a document and keeps each item's quantity and cost in step. Lines without an item, or
  * whose item doesn't track inventory, are skipped — whatever quantity is on the line. Taking out more than is on hand is
  * refused unless the organization allows negative stock, and nothing dated before the Inventory Opening Date is accepted.
- * Returns the total value moved (signed: negative when stock went out) — for a sale, that is the cost of goods sold.
+ * Returns the total value moved (signed: negative when stock went out) — for a sale, that is the cost of goods sold — and, for goods whose cost is
+ * posted, how much of it belongs to each Cost of Goods Sold account (the item's own group).
  * Costs here follow the stock as it is now; \`recalculateItems\` puts them right if the document is backdated.
  */
-export async function moveStock(tenantId: string, ctx: StockCtx, lines: StockLine[], opts: { allowNegative?: boolean; keepStock?: boolean } = {}): Promise<{ value: number }> {
+export async function moveStock(tenantId: string, ctx: StockCtx, lines: StockLine[], opts: { allowNegative?: boolean; keepStock?: boolean } = {}): Promise<{ value: number; costs: Map<string, number> }> {
   const candidates = lines.filter((l) => l.itemId && round3(l.quantity) !== 0);
-  if (candidates.length === 0) return { value: 0 };
+  if (candidates.length === 0) return { value: 0, costs: new Map() };
   // With Track COGS off, a new sale or sales return leaves stock (and so cost of goods sold) alone, and nothing else may move it. `keepStock` is for a
   // document that belongs to the stock history already (see record-method.ts): it keeps moving stock whatever the setting says now.
   const settings = await getInventorySettings(tenantId);
   if (!settings.trackInventory && !opts.keepStock && ctx.type !== "recost") {
-    if (ctx.type === "sale" || ctx.type === "sales_return") return { value: 0 };
+    if (ctx.type === "sale" || ctx.type === "sales_return") return { value: 0, costs: new Map() };
     throw new Error("Stock can't be moved while Track COGS is turned off. Turn it on in Settings > General to work with stock.");
   }
   const tracked = await trackedItemIds(tenantId, candidates.map((l) => l.itemId));
   const real = candidates.filter((l) => tracked.has(l.itemId as string));
-  if (real.length === 0) return { value: 0 };
+  if (real.length === 0) return { value: 0, costs: new Map() };
   if (ctx.type !== "opening" && ctx.type !== "recost") await assertInventoryDate(tenantId, ctx.date, undefined, { keepStock: opts.keepStock });
   const allowNegative = opts.allowNegative ?? settings.allowNegativeStock;
 
+  const accountOf = ctx.costed || ctx.type === "sale" || ctx.type === "sales_return" ? await costAccountResolver(tenantId) : null;
+
   return db.transaction(async (tx) => {
     let total = 0;
+    const costs = new Map<string, number>();
     for (const line of real) {
       const q = round3(line.quantity);
       const item = await lockItem(tx, tenantId, line.itemId!);
@@ -183,10 +194,12 @@ export async function moveStock(tenantId: string, ctx: StockCtx, lines: StockLin
         }
         value = line.value !== undefined ? -round2(Math.abs(line.value)) : -issueCost(state, out, standard);
       }
-      await applyMovement(tx, tenantId, ctx, item.id, q, value);
+      const costAccountId = accountOf?.(item.cogsAccountId) ?? null;
+      await applyMovement(tx, tenantId, ctx, item.id, q, value, { costAccountId });
       total = round2(total + value);
+      if (costAccountId) costs.set(costAccountId, round2((costs.get(costAccountId) ?? 0) + Math.abs(value)));
     }
-    return { value: total };
+    return { value: total, costs };
   });
 }
 

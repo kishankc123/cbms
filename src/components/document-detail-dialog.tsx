@@ -16,7 +16,7 @@ export type DetailAction = { label: string; onClick: () => void; primary?: boole
  */
 const TITLE: Record<DocumentDetailView["kind"], string> = { sale: "Invoice", purchase: "Bill", expense: "Expense", sales_return: "Debit note", purchase_return: "Credit note" };
 
-export function DocumentDetailDialog({ detail, badge, actions, onClose }: { detail: DocumentDetailView; badge: { tone: StatusTone; label: string }; actions: DetailAction[]; onClose: () => void }) {
+export function DocumentDetailDialog({ detail, badge, pendingLabel = "Item details pending", actions, onClose }: { detail: DocumentDetailView; pendingLabel?: string; badge: { tone: StatusTone; label: string }; actions: DetailAction[]; onClose: () => void }) {
   const shown = actions.filter((a) => !a.hidden);
   const isReturn = detail.kind === "sales_return" || detail.kind === "purchase_return";
   return (
@@ -47,7 +47,7 @@ export function DocumentDetailDialog({ detail, badge, actions, onClose }: { deta
               Due <D value={detail.dueDate} />
             </span>
           )}
-          {detail.detailsPending && <StatusPill tone="pending">Item details pending</StatusPill>}
+          {detail.detailsPending && <StatusPill tone="pending">{pendingLabel}</StatusPill>}
         </div>
 
         {detail.description && <p className="text-ink-2">{detail.description}</p>}

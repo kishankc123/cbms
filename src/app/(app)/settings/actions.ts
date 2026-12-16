@@ -11,6 +11,7 @@ import { INVOICE_NUMBER_FORMATS } from "@/lib/invoice-number";
 import { logAuditEvent } from "@/lib/audit";
 import { saveCompanyProfile } from "@/lib/company-profile";
 import { getCogsSwitchSummary, moveStockToCost } from "@/lib/inventory/cogs-switch";
+import { assertPurchaseGroup, listWaitingPurchases, movePendingToGroups, type MoveResult } from "@/lib/purchases/pending-to-groups";
 
 export async function updateCompanyDetails(formData: FormData) {
   const session = await requireTenantSession();
@@ -56,15 +57,21 @@ export async function getTrackCogsSummary() {
 }
 
 // "Track COGS": whether lines are linked to stock items and cost of goods sold is worked out. Changing it only changes how NEW records are entered;
-// saved ones keep their method. Turning it off can also move the Inventory balance to cost, in one voucher, on a chosen date.
-export async function updateTrackInventory(input: { track: boolean; moveStockToCostOn?: string }) {
+// saved ones keep their method. Turning it off can also move the Inventory balance to cost, in one voucher, on a chosen date, and
+// record the purchases still waiting for item details in a purchase group.
+export async function updateTrackInventory(input: { track: boolean; moveStockToCostOn?: string; /** The group for purchases still waiting for item details: they are recorded as ordinary purchases. Left out, they keep waiting. */ recordPendingIn?: string }): Promise<{ left: MoveResult["left"] }> {
   const session = await requireTenantSession();
   if (!can(session, "settings", "edit")) throw new Error("Not permitted");
   const track = Boolean(input.track);
+  // Checked before anything moves.
+  if (!track && input.recordPendingIn) await assertPurchaseGroup(session.tenantId, [input.recordPendingIn]);
   const moved = !track && input.moveStockToCostOn ? await moveStockToCost(session.tenantId, session.userId, input.moveStockToCostOn) : null;
+  const categoryId = !track ? input.recordPendingIn : undefined;
+  const recorded = categoryId ? await movePendingToGroups({ tenantId: session.tenantId, userId: session.userId }, (await listWaitingPurchases(session.tenantId)).map((w) => ({ billId: w.id, categoryId }))) : null;
   await db.insert(inventorySettings).values({ tenantId: session.tenantId, trackInventory: track }).onConflictDoUpdate({ target: inventorySettings.tenantId, set: { trackInventory: track } });
-  await logAuditEvent({ tenantId: session.tenantId, userId: session.userId, action: "track_inventory_changed", entityType: "inventory_settings", entityId: session.tenantId, after: { trackInventory: track, ...(moved ? { stockMovedToCost: moved } : {}) } });
+  await logAuditEvent({ tenantId: session.tenantId, userId: session.userId, action: "track_inventory_changed", entityType: "inventory_settings", entityId: session.tenantId, after: { trackInventory: track, ...(moved ? { stockMovedToCost: moved } : {}), ...(recorded ? { pendingRecorded: recorded } : {}) } });
   revalidatePath("/", "layout");
+  return { left: recorded?.left ?? [] };
 }
 
 // Overview only: whether stock written off counts as cost of goods sold there. Nothing posted changes.

@@ -31,6 +31,7 @@ type Item = {
   inventoryTracking: boolean;
   billingType: BillingType;
   revenueAccountId: string | null;
+  cogsAccountId: string | null;
   stockQuantity: string;
   stockValue: string;
 };
@@ -47,6 +48,7 @@ export function ItemsTable({
   groups = [],
   categories = [],
   accounts = [],
+  costGroups = [],
   trackInventory = true,
 }: {
   itemType?: ItemType;
@@ -57,6 +59,7 @@ export function ItemsTable({
   groups?: Group[];
   categories?: Category[];
   accounts?: Account[];
+  costGroups?: Account[];
 }) {
   const isProduct = itemType === "product";
   // Stock columns only make sense when the organization keeps stock; otherwise the list shows prices, like the other item types.
@@ -244,6 +247,7 @@ export function ItemsTable({
           groups={groups}
           categories={categories}
           accounts={accounts}
+          costGroups={costGroups}
           onClose={() => setEditingId(null)}
         />
       )}

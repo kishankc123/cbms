@@ -132,14 +132,15 @@ async function postCogsEntry(
   invoiceId: string,
   invoiceNumber: string,
   userId: string,
-  cost: number,
+  /** What the goods cost, for each Cost of Goods Sold account (the item's group). */
+  costs: Map<string, number>,
   /** The invoice's project: the cost of what was sold is a cost of the project too. */
   projectId: string | null = null
 ) {
-  if (cost <= 0) return;
+  const groups = [...costs].filter(([, amount]) => amount > 0);
+  if (groups.length === 0) return;
+  const cost = round2(groups.reduce((s, [, amount]) => s + amount, 0));
 
-  const cogs = await findControlAccount(tenantId, ["5000"], "Cost of Goods Sold");
-  if (!cogs) throw new Error("No Cost of Goods Sold account found — add one to the Chart of Accounts first");
   const inventory = await findControlAccount(tenantId, ["1200"], "Inventory");
   if (!inventory) throw new Error("No Inventory account found — add one to the Chart of Accounts first");
 
@@ -152,7 +153,7 @@ async function postCogsEntry(
     memo: `COGS for invoice ${invoiceNumber}`,
     createdBy: userId,
     lines: [
-      { accountId: cogs.id, debitAmount: cost, description: `COGS for invoice ${invoiceNumber}` },
+      ...groups.map(([accountId, amount]) => ({ accountId, debitAmount: amount, description: `COGS for invoice ${invoiceNumber}` })),
       { accountId: inventory.id, creditAmount: cost, description: `COGS for invoice ${invoiceNumber}` },
     ],
     projectId,
@@ -453,16 +454,16 @@ export async function updateSingleInvoice(input: UpdateSingleInvoiceInput) {
   await deleteEmbeddedPaymentsForInvoice(session.tenantId, input.invoiceId);
   await unwindStock(session.tenantId, { date: existing.invoiceDate, sourceType: "sale", sourceId: input.invoiceId, userId: session.userId });
   // The goods of each project's lines are taken out on their own, so each project gets its own cost of goods sold.
-  const costs = new Map<string | null, number>();
+  const costs = new Map<string | null, Map<string, number>>();
   if (stockMethod !== "none") {
     for (const [project, at] of groupByProject(lineProjects)) {
       const moved = await moveStock(
         session.tenantId,
-        { type: "sale", date: input.invoiceDate, sourceType: "sale", sourceId: input.invoiceId, userId: session.userId },
+        { type: "sale", date: input.invoiceDate, sourceType: "sale", sourceId: input.invoiceId, userId: session.userId, costProjectId: project ?? projectId },
         at.map((i) => ({ itemId: validLines[i].itemId, quantity: -validLines[i].quantity })),
         { keepStock }
       );
-      costs.set(project, Math.abs(moved.value));
+      costs.set(project, moved.costs);
     }
   }
 
@@ -710,11 +711,11 @@ export async function createSingleInvoice(input: SingleInvoiceInput) {
     for (const [project, at] of groupByProject(lineProjects)) {
       const issued = await moveStock(
         session.tenantId,
-        { type: "sale", date: input.invoiceDate, sourceType: "sale", sourceId: invoice.id, userId: session.userId },
+        { type: "sale", date: input.invoiceDate, sourceType: "sale", sourceId: invoice.id, userId: session.userId, costProjectId: project ?? projectId },
         at.map((i) => ({ itemId: validLines[i].itemId, quantity: -validLines[i].quantity }))
       );
       stockApplied = true;
-      await postCogsEntry(session.tenantId, input.invoiceDate, invoice.id, invoiceNumber, session.userId, Math.abs(issued.value), project);
+      await postCogsEntry(session.tenantId, input.invoiceDate, invoice.id, invoiceNumber, session.userId, issued.costs, project);
     }
 
     if (paid > 0) {

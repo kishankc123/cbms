@@ -95,6 +95,23 @@ async function sourceValueTotal(tenantId: string, sourceType: string, sourceId: 
   return round2(Math.abs(total));
 }
 
+// Where a document's cost belongs now, by account and project, from its movements. Null when some were made before that was kept.
+async function costByAccount(tenantId: string, sourceType: string, sourceId: string): Promise<Map<string, number> | null> {
+  const rows = await db.select().from(stockMovements).where(and(eq(stockMovements.tenantId, tenantId), eq(stockMovements.sourceType, sourceType), eq(stockMovements.sourceId, sourceId)));
+  const undone = new Set(rows.filter((r) => r.reversalOfId).map((r) => r.reversalOfId as string));
+  const base = new Map(rows.map((r) => [r.id, r]));
+  const out = new Map<string, number>();
+  for (const r of rows) {
+    if (r.reversalOfId || undone.has(r.id)) continue;
+    const from = r.recostOfId ? base.get(r.recostOfId) : r;
+    if (!from || undone.has(from.id)) continue;
+    if (!from.costAccountId) return null;
+    const key = `${from.costAccountId}|${from.costProjectId ?? ""}`;
+    out.set(key, round2((out.get(key) ?? 0) - Number(r.value))); // goods out are negative, and a cost (a debit)
+  }
+  return out;
+}
+
 /**
  * Makes the journal entry that books a document's cost say what its movements now say: the old entry is reversed and a new one
  * posted, both dated today (the period the correction is made in), so closed periods are never touched. Nothing happens when they
@@ -118,6 +135,9 @@ async function syncCostEntry(tenantId: string, sourceType: string, sourceId: str
   }
   if (withInventory.length === 0) return;
 
+  const byAccount = await costByAccount(tenantId, sourceType, sourceId);
+  if (byAccount) return syncByAccount(tenantId, userId, reason, spec.journalSource, sourceId, inventory.id, withInventory, byAccount);
+
   const target = await sourceValueTotal(tenantId, sourceType, sourceId);
   const posted = round2(withInventory.reduce((s, w) => s + w.amount, 0));
   if (Math.abs(target - posted) < 0.005) return;
@@ -135,6 +155,49 @@ async function syncCostEntry(tenantId: string, sourceType: string, sourceId: str
     memo: `${template.entry.memo ?? "Stock cost"} (re-costed: ${reason})`,
     createdBy: userId,
     lines: template.lines.map((l) => ({ accountId: l.accountId, ...(Number(l.debitAmount) > 0 ? { debitAmount: target } : { creditAmount: target }), description: l.description ?? undefined })),
+  });
+}
+
+// The same for a document whose movements say which account and project their cost went to: one entry with a line for each.
+async function syncByAccount(
+  tenantId: string,
+  userId: string,
+  reason: string,
+  journalSource: "expense" | "sales_return" | "stock_adjustment",
+  sourceId: string,
+  inventoryId: string,
+  entries: { entry: typeof journalEntries.$inferSelect; lines: (typeof journalLines.$inferSelect)[] }[],
+  target: Map<string, number>
+) {
+  const posted = new Map<string, number>();
+  for (const l of entries.flatMap((e) => e.lines)) {
+    if (l.accountId === inventoryId) continue;
+    const key = `${l.accountId}|${l.projectId ?? ""}`;
+    posted.set(key, round2((posted.get(key) ?? 0) + Number(l.debitAmount) - Number(l.creditAmount)));
+  }
+  if ([...new Set([...posted.keys(), ...target.keys()])].every((k) => Math.abs((posted.get(k) ?? 0) - (target.get(k) ?? 0)) < 0.005)) return;
+
+  const template = entries[0];
+  for (const e of entries) await reverseJournalEntry(tenantId, e.entry.id, userId, `Re-costed: ${reason}`);
+  const side = (amount: number) => (amount > 0 ? { debitAmount: amount } : { creditAmount: -amount });
+  const description = template.lines[0]?.description ?? undefined;
+  const lines = [...target]
+    .filter(([, v]) => Math.abs(v) >= 0.005)
+    .map(([key, v]) => {
+      const [accountId, projectId] = key.split("|");
+      return { accountId, projectId: projectId || null, ...side(v), description };
+    });
+  if (lines.length === 0) return;
+  const total = round2([...target.values()].reduce((s, v) => s + v, 0));
+  await postJournalEntry({
+    tenantId,
+    entryDate: todayIso(),
+    sourceType: journalSource,
+    sourceId,
+    referenceNumber: template.entry.referenceNumber ?? undefined,
+    memo: `${template.entry.memo ?? "Stock cost"} (re-costed: ${reason})`,
+    createdBy: userId,
+    lines: [...lines, ...(Math.abs(total) >= 0.005 ? [{ accountId: inventoryId, ...side(-total), description }] : [])],
   });
 }
 

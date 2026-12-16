@@ -3,9 +3,8 @@ import { db } from "@/db";
 import { accounts } from "@/db/schema";
 import { findControlAccount } from "./control-accounts";
 
-// Where an organization that does not track inventory books what it buys: a Purchases expense account under Direct expenses, with any
-// sub-accounts the organization adds under it (Purchases - Raw material, ...). It is deliberately NOT under Cost of Goods Sold: with no
-// stock, nothing is costed, so purchases are an expense of the period and no COGS figure is produced.
+// Where an organization that does not track inventory books what it buys while it has made no groups under Cost of Goods Sold (see cost-groups.ts): a
+// Purchases expense account under Direct expenses, with any sub-accounts the organization added under it. Bills already booked here stay here.
 
 export const PURCHASES_CODE = "5050";
 const NAME = "Purchases";

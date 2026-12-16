@@ -22,6 +22,7 @@ type Item = {
   inventoryTracking: boolean;
   billingType: BillingType;
   revenueAccountId: string | null;
+  cogsAccountId: string | null;
   purchaseVatTreatment?: string;
 };
 
@@ -41,6 +42,7 @@ export function EditItemModal({
   groups = [],
   categories = [],
   accounts = [],
+  costGroups = [],
   onClose,
 }: {
   itemType?: ItemType;
@@ -50,6 +52,7 @@ export function EditItemModal({
   groups?: Group[];
   categories?: Category[];
   accounts?: Account[];
+  costGroups?: Account[];
   onClose: () => void;
 }) {
   const isProduct = itemType === "product";
@@ -63,6 +66,7 @@ export function EditItemModal({
   const [inventoryTracking, setInventoryTracking] = useState(item.inventoryTracking);
   const [billingType, setBillingType] = useState<BillingType>(item.billingType);
   const [revenueAccountId, setRevenueAccountId] = useState(item.revenueAccountId ?? "");
+  const [cogsAccountId, setCogsAccountId] = useState(item.cogsAccountId ?? "");
   const [purchasePrice, setPurchasePrice] = useState(item.purchasePrice);
   const [purchaseVat, setPurchaseVat] = useState<LineTreatment>(isTreatment(item.purchaseVatTreatment) ? item.purchaseVatTreatment : "taxable");
   const [sellingPrice, setSellingPrice] = useState(item.sellingPrice);
@@ -106,6 +110,7 @@ export function EditItemModal({
         inventoryTracking,
         billingType,
         revenueAccountId: revenueAccountId || null,
+        cogsAccountId: cogsAccountId || null,
         purchasePrice: purchase,
         sellingPrice: selling,
         purchaseVatTreatment: purchaseVat,
@@ -243,6 +248,23 @@ export function EditItemModal({
                   </div>
                 )}
               </>
+            )}
+            {tracked && costGroups.length > 0 && (
+              <div className="col-span-2">
+                <label className="block text-xs text-gray-500 mb-1">Cost group when sold</label>
+                <select
+                  value={cogsAccountId}
+                  onChange={(e) => setCogsAccountId(e.target.value)}
+                  className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent w-full"
+                >
+                  <option value="">Use default (Cost of Goods Sold)</option>
+                  {costGroups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
             {tracked && (
               <div>

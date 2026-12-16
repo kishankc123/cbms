@@ -20,6 +20,7 @@ type Item = {
   inventoryTracking: boolean;
   billingType: BillingType;
   revenueAccountId: string | null;
+  cogsAccountId: string | null;
   purchaseVatTreatment: string;
   stockQuantity: string;
   stockValue: string;
@@ -41,6 +42,7 @@ export function ItemsTabs({
   groups = [],
   categories = [],
   accounts = [],
+  costGroups = [],
   trackInventory = true,
 }: {
   itemType?: ItemType;
@@ -54,6 +56,7 @@ export function ItemsTabs({
   groups?: Group[];
   categories?: Category[];
   accounts?: Account[];
+  costGroups?: Account[];
 }) {
   const [tab, setTab] = useState<TabId>("items");
   const tabs = TABS.map((t) => (t.id === "items" ? { ...t, label: itemsLabel } : t));
@@ -73,8 +76,8 @@ export function ItemsTabs({
         ))}
       </div>
 
-      {tab === "items" && <ItemsTable itemType={itemType} trackInventory={trackInventory} rateLabel={rateLabel} items={items} units={units} groups={groups} categories={categories} accounts={accounts} />}
-      {tab === "add" && <ItemAddForm itemType={itemType} rateLabel={rateLabel} units={units} groups={groups} categories={categories} accounts={accounts} onFinished={() => setTab("items")} />}
+      {tab === "items" && <ItemsTable itemType={itemType} trackInventory={trackInventory} rateLabel={rateLabel} items={items} units={units} groups={groups} categories={categories} accounts={accounts} costGroups={costGroups} />}
+      {tab === "add" && <ItemAddForm itemType={itemType} rateLabel={rateLabel} units={units} groups={groups} categories={categories} accounts={accounts} costGroups={costGroups} onFinished={() => setTab("items")} />}
     </div>
   );
 }
