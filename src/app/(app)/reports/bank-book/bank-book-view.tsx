@@ -1,13 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ReportFilter } from "@/components/calendar/report-filter";
 import { D } from "@/components/calendar/date-text";
 import type { DateRange } from "@/lib/calendar";
 import { EntryPopup } from "@/components/ledger/entry-popup";
 import { ReversalTags, ReversedToggle } from "@/components/ledger/reversal-ui";
-import { visibleLedgerLines } from "@/lib/ledger/ledger-lines";
+import { ShowMoreRow, useLedgerLines, type LedgerPage } from "../use-ledger-lines";
 
 type Account = { id: string; code: string; name: string };
 type Line = {
@@ -39,15 +39,14 @@ export function BankBookView({
   from: string;
   to: string;
   fiscal: DateRange | null;
-  ledger: { accountLabel: string; openingBalance: number; lines: Line[] } | null;
+  ledger: ({ accountLabel: string; openingBalance: number } & LedgerPage<Line>) | null;
 }) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
   const [openEntry, setOpenEntry] = useState<string | null>(null);
   // Reversed (voided or edited) entries are hidden unless asked for; the balance is worked out again without them.
-  const [showReversed, setShowReversed] = useState(false);
-  const shown = useMemo(() => (ledger ? visibleLedgerLines(ledger.lines, ledger.openingBalance, showReversed) : null), [ledger, showReversed]);
+  const { page: shown, showReversed, setShowReversed, waiting, busy, showMore, allLines, dialog } = useLedgerLines<Line>(ledger, { book: "bank", accountId, from, to });
 
   function pickAccount(id: string) {
     const next = new URLSearchParams(params.toString());
@@ -58,10 +57,11 @@ export function BankBookView({
     router.push(`${pathname}?${next.toString()}`);
   }
 
-  function exportCsv() {
-    if (!ledger) return;
+  async function exportCsv() {
+    const all = await allLines();
+    if (!ledger || !all) return;
     const header = ["Date", "Reference", "Description", "Debit", "Credit", "Balance"];
-    const rows = (shown?.lines ?? ledger.lines).map((l) => [l.entryDate, l.referenceNumber ?? "", l.description ?? l.memo ?? "", l.debit ? fmt(l.debit) : "", l.credit ? fmt(l.credit) : "", fmt(l.runningBalance)]);
+    const rows = all.map((l) => [l.entryDate, l.referenceNumber ?? "", l.description ?? l.memo ?? "", l.debit ? fmt(l.debit) : "", l.credit ? fmt(l.credit) : "", fmt(l.runningBalance)]);
     const csv = [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
@@ -71,8 +71,6 @@ export function BankBookView({
     URL.revokeObjectURL(url);
   }
 
-  const totalDebit = shown?.lines.reduce((s, l) => s + l.debit, 0) ?? 0;
-  const totalCredit = shown?.lines.reduce((s, l) => s + l.credit, 0) ?? 0;
 
   return (
     <div className="space-y-4">
@@ -99,13 +97,13 @@ export function BankBookView({
               {ledger.accountLabel} <span className="text-sm text-gray-500"><D value={from} /> – <D value={to} /></span>
             </h2>
             <div className="flex items-center gap-4">
-              <ReversedToggle checked={showReversed} onChange={setShowReversed} hiddenPairs={shown?.hiddenPairs ?? 0} />
-              <button type="button" onClick={exportCsv} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-line-strong bg-surface px-3 py-[5px] text-[13px] font-medium text-ink transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-50">
-                Export CSV
+              <ReversedToggle checked={showReversed} onChange={setShowReversed} hiddenPairs={shown?.reversedPairs ?? 0} />
+              <button type="button" onClick={exportCsv} disabled={busy !== null || waiting} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-line-strong bg-surface px-3 py-[5px] text-[13px] font-medium text-ink transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-50">
+                {busy === "export" ? "Exporting..." : "Export CSV"}
               </button>
             </div>
           </div>
-          <table className="border-collapse text-[13px] w-full">
+          <table aria-busy={waiting} className={`border-collapse text-[13px] w-full ${waiting ? "opacity-60" : ""}`}>
             <thead className="text-left text-xs text-ink-2 [&_th]:whitespace-nowrap [&_th]:border-b [&_th]:border-line [&_th]:bg-app">
               <tr>
                 <th className="px-2.5 py-1.5 font-medium">Date</th>
@@ -156,17 +154,19 @@ export function BankBookView({
                   </td>
                 </tr>
               )}
+              <ShowMoreRow shown={shown?.lines.length ?? 0} count={shown?.count ?? 0} colSpan={6} loading={busy === "more"} onMore={showMore} />
               <tr className="border-t-2 border-gray-300 font-medium">
                 <td className="px-2.5 py-1.5" colSpan={3}>Totals</td>
-                <td className="px-2.5 py-1.5 text-right">{fmt(totalDebit)}</td>
-                <td className="px-2.5 py-1.5 text-right">{fmt(totalCredit)}</td>
-                <td className="px-2.5 py-1.5 text-right">{fmt(shown?.lines.at(-1)?.runningBalance ?? ledger.openingBalance)}</td>
+                <td className="px-2.5 py-1.5 text-right">{fmt(shown?.totalDebit ?? 0)}</td>
+                <td className="px-2.5 py-1.5 text-right">{fmt(shown?.totalCredit ?? 0)}</td>
+                <td className="px-2.5 py-1.5 text-right">{fmt(shown?.closingBalance ?? ledger.openingBalance)}</td>
               </tr>
             </tbody>
           </table>
           {openEntry && <EntryPopup entryId={openEntry} scope="bank" onClose={() => setOpenEntry(null)} />}
         </>
       )}
+      {dialog}
     </div>
   );
 }

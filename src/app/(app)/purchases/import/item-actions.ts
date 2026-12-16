@@ -2,6 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { can, requireTenantSession } from "@/lib/session";
+import { getTrackInventory } from "@/lib/inventory/stock";
+import { getPurchaseGroups } from "@/lib/ledger/cost-groups";
+import { hasGroups } from "@/lib/ledger/purchase-group-rules";
 import { getCashBankAccounts } from "@/lib/ledger/cash-bank-accounts";
 import { buildItemTemplate, importItemBills, reviewItemFile, type ItemChunkResult, type ItemImportReview, type ItemImportSettings } from "@/lib/purchases/import/item-service";
 
@@ -15,8 +18,9 @@ async function guard() {
 
 export async function getItemImportSetup() {
   const session = await guard();
-  const groups = await getCashBankAccounts(session.tenantId);
-  return { accounts: groups.flatMap((g) => (g.children.length > 0 ? g.children : [{ id: g.id, code: g.code, name: g.name }])).map((a) => ({ id: a.id, name: a.name })) };
+  const [groups, tracking] = await Promise.all([getCashBankAccounts(session.tenantId), getTrackInventory(session.tenantId)]);
+  const purchaseGroups = tracking ? [] : (await getPurchaseGroups(session.tenantId)).choices;
+  return { purchaseGroups: hasGroups(purchaseGroups) ? purchaseGroups : [], accounts: groups.flatMap((g) => (g.children.length > 0 ? g.children : [{ id: g.id, code: g.code, name: g.name }])).map((a) => ({ id: a.id, name: a.name })) };
 }
 
 export async function downloadItemTemplateAction(): Promise<{ fileName: string; base64: string }> {

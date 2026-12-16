@@ -11,6 +11,8 @@ import { buildPaymentResolver } from "@/lib/payment-modes";
 import { bestNameMatch, normalizeName, parseAmountCell } from "@/lib/sales/import/values";
 import { createStockableInvoiceCore } from "@/lib/purchases/stockable-invoice";
 import { getTrackInventory } from "@/lib/inventory/stock";
+import { ensurePurchaseGroups } from "@/lib/ledger/cost-groups";
+import { hasGroups } from "@/lib/ledger/purchase-group-rules";
 import { isTreatment, lineVatRate, parseTreatmentCell, type LineTreatment } from "@/lib/purchases/vat-lines";
 import { BILL_TYPE_LABEL, parsePurchaseBillType, type PurchaseBillTypeValue } from "./values";
 import { ITEM_FIELDS } from "./item-fields";
@@ -21,7 +23,7 @@ import { ITEM_FIELDS } from "./item-fields";
 const MAX_ROWS = 1500;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-export type ItemImportSettings = { defaultBillType: PurchaseBillTypeValue; defaultAccountId: string | null; createSuppliers: boolean };
+export type ItemImportSettings = { defaultBillType: PurchaseBillTypeValue; defaultAccountId: string | null; createSuppliers: boolean; /** Track COGS off: the purchase group of the lines that name none. */ defaultGroupId?: string | null };
 
 export type ImportLine = { rowNumber: number; item: string; quantity: number; rate: number; discount: number; treatment: LineTreatment };
 export type ImportBill = {
@@ -50,7 +52,7 @@ function readFile(base64: string, fileName: string) {
   return parsed;
 }
 
-type Resolved = ImportBill & { vendorId: string | null; accountId: string | null; modeId: string | null; itemIds: (string | null)[] };
+type Resolved = ImportBill & { vendorId: string | null; accountId: string | null; modeId: string | null; itemIds: (string | null)[]; groupIds: (string | null)[] };
 
 /** Every bill in the file, checked, with nothing posted or created. */
 async function build(tenantId: string, base64: string, fileName: string, settings: ItemImportSettings): Promise<Resolved[]> {
@@ -61,6 +63,10 @@ async function build(tenantId: string, base64: string, fileName: string, setting
   const cell = (r: string[], k: keyof typeof idx) => (idx[k] >= 0 ? (r[idx[k]] ?? "").trim() : "");
   // With Track COGS off the Item column is a description of what was bought: nothing has to match a stock item.
   const typed = !(await getTrackInventory(tenantId));
+
+  const purchaseGroups = typed ? await ensurePurchaseGroups(tenantId) : null;
+  const groupByName = new Map((purchaseGroups?.all ?? []).map((g) => [normalizeName(g.name), g.id]));
+  const defaultGroup = purchaseGroups ? purchaseGroups.choices.find((g) => g.id === settings.defaultGroupId)?.id ?? (purchaseGroups.choices.length === 1 ? purchaseGroups.choices[0].id : null) : null;
 
   const [supplierList, aliasRows, itemList, resolver, existing] = await Promise.all([
     db.select({ id: vendors.id, name: vendors.name }).from(vendors).where(eq(vendors.tenantId, tenantId)),
@@ -137,6 +143,7 @@ async function build(tenantId: string, base64: string, fileName: string, setting
     // Lines
     const lines: ImportLine[] = [];
     const itemIds: (string | null)[] = [];
+    const groupIds: (string | null)[] = [];
     for (const { r, rowNumber } of g.rows) {
       const itemText = cell(r, "item");
       const found = typed ? undefined : itemByName.get(normalizeName(itemText));
@@ -156,6 +163,10 @@ async function build(tenantId: string, base64: string, fileName: string, setting
       const treatment: LineTreatment = t ?? (found && isTreatment(found.treatment) ? found.treatment : "taxable");
       lines.push({ rowNumber, item: found?.name ?? itemText, quantity: qty.value ?? 0, rate: rate.value ?? 0, discount: disc.value ?? 0, treatment });
       itemIds.push(found?.id ?? null);
+      const groupText = typed ? cell(r, "group") : "";
+      const groupId = groupText ? groupByName.get(normalizeName(groupText)) ?? null : defaultGroup;
+      if (typed && !groupId) issues.push(groupText ? `Row ${rowNumber}: "${groupText}" is not one of your purchase groups.` : `Row ${rowNumber}: no group is named, and no default group is chosen.`);
+      groupIds.push(groupId);
     }
 
     // Payment: the amount may sit on any line of the bill.
@@ -197,7 +208,7 @@ async function build(tenantId: string, base64: string, fileName: string, setting
     const dupe = invoiceNumber && taken.has(`${vendorId ?? ""}|${invoiceNumber.toLowerCase()}`);
     const status: ImportBill["status"] = dupe ? "duplicate" : issues.length > 0 ? "problem" : "ready";
     if (dupe) issues.unshift(`Invoice ${invoiceNumber} is already recorded${supplierName ? ` for ${supplierName}` : ""}.`);
-    out.push({ key, invoiceNumber, supplierText, supplierName, newSupplier, similarTo, date, billType, lines, paid, total, vat: round2(vat), status, issues, vendorId, accountId, modeId, itemIds });
+    out.push({ key, invoiceNumber, supplierText, supplierName, newSupplier, similarTo, date, billType, lines, paid, total, vat: round2(vat), status, issues, vendorId, accountId, modeId, itemIds, groupIds });
   }
   return out;
 }
@@ -231,6 +242,7 @@ export async function importItemBills(ctx: { tenantId: string; userId: string },
       }
       const lines: PurchaseLineItem[] = b.lines.map((l, i) => ({
         itemId: b.itemIds[i],
+        ...(b.groupIds[i] ? { categoryId: b.groupIds[i] } : {}),
         description: l.item,
         rate: l.rate,
         quantity: l.quantity,
@@ -256,7 +268,11 @@ export async function importItemBills(ctx: { tenantId: string; userId: string },
 /** The sheet to fill in: the columns, two sample bills (the second a mixed VAT bill), and the names that can be used. */
 export async function buildItemTemplate(tenantId: string): Promise<string> {
   const typed = !(await getTrackInventory(tenantId));
-  const fields = typed ? ITEM_FIELDS.map((f) => (f.key === "item" ? { ...f, help: "What was bought, in your own words. A product name from Inventory is fine but not needed." } : f)) : ITEM_FIELDS;
+  const purchaseGroups = typed ? (await ensurePurchaseGroups(tenantId)).choices : [];
+  const withGroups = hasGroups(purchaseGroups);
+  // The Group column is only for an organization that books typed lines to groups.
+  const columns = withGroups ? ITEM_FIELDS : ITEM_FIELDS.filter((f) => f.key !== "group");
+  const fields = typed ? columns.map((f) => (f.key === "item" ? { ...f, help: "What was bought, in your own words. A product name from Inventory is fine but not needed." } : f)) : columns;
   const [supplierList, itemList, resolver] = await Promise.all([
     db.select({ name: vendors.name }).from(vendors).where(eq(vendors.tenantId, tenantId)).orderBy(vendors.name),
     db.select({ name: items.name }).from(items).where(and(eq(items.tenantId, tenantId), eq(items.isActive, true), eq(items.inventoryTracking, true))).orderBy(items.name),
@@ -266,16 +282,17 @@ export async function buildItemTemplate(tenantId: string): Promise<string> {
   const i2 = itemList[1]?.name ?? i1;
   const wb = XLSX.utils.book_new();
   const sheet = XLSX.utils.aoa_to_sheet(
-    templateRows(ITEM_FIELDS, [
-      { date: "15/04/2083", supplier: supplierList[0]?.name ?? "Supplier name", invoiceNumber: "B-101", billType: "VAT", item: i1, quantity: 10, rate: 250, discount: 0, vat: "Taxable", paid: 0 },
-      { date: "15/04/2083", supplier: supplierList[0]?.name ?? "Supplier name", invoiceNumber: "B-101", billType: "VAT", item: i2, quantity: 4, rate: 1200, discount: 100, vat: "Zero-rated" },
-      { date: "16/04/2083", supplier: supplierList[1]?.name ?? "Another supplier", invoiceNumber: "B-102", billType: "PAN", item: i1, quantity: 6, rate: 250, paid: 1500, account: resolver.accounts[0]?.name ?? "Cash" },
+    templateRows(columns, [
+      { date: "15/04/2083", supplier: supplierList[0]?.name ?? "Supplier name", invoiceNumber: "B-101", billType: "VAT", item: i1, quantity: 10, rate: 250, group: purchaseGroups[0]?.name, discount: 0, vat: "Taxable", paid: 0 },
+      { date: "15/04/2083", supplier: supplierList[0]?.name ?? "Supplier name", invoiceNumber: "B-101", billType: "VAT", item: i2, quantity: 4, rate: 1200, group: purchaseGroups[1]?.name ?? purchaseGroups[0]?.name, discount: 100, vat: "Zero-rated" },
+      { date: "16/04/2083", supplier: supplierList[1]?.name ?? "Another supplier", invoiceNumber: "B-102", billType: "PAN", item: i1, quantity: 6, rate: 250, group: purchaseGroups[0]?.name, paid: 1500, account: resolver.accounts[0]?.name ?? "Cash" },
     ])
   );
-  sheet["!cols"] = ITEM_FIELDS.map((f) => ({ wch: f.key === "supplier" || f.key === "item" ? 28 : f.key === "account" ? 22 : 14 }));
+  sheet["!cols"] = columns.map((f) => ({ wch: f.key === "supplier" || f.key === "item" ? 28 : f.key === "account" ? 22 : 14 }));
   XLSX.utils.book_append_sheet(wb, sheet, "Purchases");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Suppliers (copy names from here)"], ...supplierList.map((s) => [s.name])]), "Suppliers");
   if (!typed) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Stock items (names must match)"], ...itemList.map((i) => [i.name])]), "Items");
+  if (withGroups) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Purchase groups (names must match)"], ...purchaseGroups.map((g) => [g.name])]), "Groups");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Cash and bank accounts"], ...resolver.accounts.map((a) => [a.name])]), "Accounts");
   const guide = XLSX.utils.aoa_to_sheet([["Column", "Required", "What to put"], ...fields.map((f) => [f.label, f.required ? "Yes" : "No", f.help])]);
   guide["!cols"] = [{ wch: 18 }, { wch: 10 }, { wch: 90 }];

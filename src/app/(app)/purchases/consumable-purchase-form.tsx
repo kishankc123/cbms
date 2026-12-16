@@ -20,6 +20,7 @@ import { RecordPayModal } from "./record-pay-modal";
 import { DatePicker } from "@/components/calendar/date-picker";
 import { todayIso } from "@/lib/calendar";
 import { AmountInput } from "@/components/ui/amount-input";
+import { namedStockItem } from "@/lib/inventory/names-stock-item";
 import { LINE_TREATMENTS, lineVatRate, splitByTreatment, type LineTreatment } from "@/lib/purchases/vat-lines";
 type Vendor = { id: string; name: string };
 type Account = { id: string; code: string; name: string };
@@ -99,6 +100,7 @@ export function ConsumablePurchaseForm({
   cashBankAccounts,
   vendorBalances,
   vatRate,
+  stockItemNames = [],
   initial,
   onDone,
   onFinished,
@@ -109,6 +111,8 @@ export function ConsumablePurchaseForm({
   cashBankAccounts: CashBankGroup[];
   vendorBalances: Record<string, number>;
   vatRate: number;
+  /** Items whose stock is kept: a line naming one gets a note (it never blocks). */
+  stockItemNames?: string[];
   initial?: InitialConsumableBill;
   onDone?: () => void;
   /** A new bill was saved and the person is finished entering: go back to the list. */
@@ -364,6 +368,7 @@ export function ConsumablePurchaseForm({
             <tbody>
               {lines.map((line, i) => {
                 const c = computedLines[i];
+                const stockItem = lockedRecon ? null : namedStockItem(line.description, stockItemNames);
                 return (
                   <tr key={i} className="border-b border-line transition-colors hover:bg-hover">
                     <td className="px-1 py-1 text-center">
@@ -373,6 +378,11 @@ export function ConsumablePurchaseForm({
                         placeholder="Details"
                         className={`w-[206px] ${cellInputCls}`}
                       />
+                      {stockItem && (
+                        <p role="status" className="mx-auto mt-1 w-[206px] text-left text-xs text-[var(--warning-text)]">
+                          {stockItem} is a stock item. Saved here, it is a cost at once and is not added to stock. To add it to stock, use Stockable purchase.
+                        </p>
+                      )}
                     </td>
                     <td className="px-1 py-1 text-center">
                       <select

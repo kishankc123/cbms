@@ -16,6 +16,7 @@ export function EditCashBillModal({
   cashBankAccounts,
   vendorBalances,
   vatRate,
+  stockItemNames,
   onClose,
 }: {
   billId: string;
@@ -24,6 +25,7 @@ export function EditCashBillModal({
   cashBankAccounts: CashBankGroup[];
   vendorBalances: Record<string, number>;
   vatRate: number;
+  stockItemNames: string[];
   onClose: () => void;
 }) {
   const [data, setData] = useState<CashPurchaseEditData | null>(null);
@@ -65,6 +67,7 @@ export function EditCashBillModal({
             cashBankAccounts={cashBankAccounts}
             vendorBalances={vendorBalances}
             vatRate={vatRate}
+            stockItemNames={stockItemNames}
             initial={{
               billId: data.billId,
               billNumber: data.billNumber,

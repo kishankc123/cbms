@@ -14,9 +14,11 @@ import { todayIso } from "@/lib/calendar";
 import { recordAmountPurchases, recordPendingPurchases, type AmountPurchaseRow, type CashBillType } from "./actions";
 import { RecordPayModal } from "./record-pay-modal";
 
+import { PurchaseGroupSelect } from "@/components/purchase-group-select";
+import { hasGroups, startingGroup } from "@/lib/ledger/purchase-group-rules";
+import type { PurchaseGroups } from "@/lib/ledger/cost-groups";
 import { AmountInput } from "@/components/ui/amount-input";
 type Vendor = { id: string; name: string };
-type Account = { id: string; code: string; name: string };
 type CashBankGroup = { id: string; code: string; name: string; children: { id: string; code: string; name: string }[] };
 type PaymentLine = { accountId: string; amount: number; modeId?: string | null };
 
@@ -38,14 +40,15 @@ const small = "!px-2 !py-1 text-[13px]";
 const touched = (r: Row) => Boolean(parseFloat(r.amount) > 0 || parseFloat(r.nonTaxable) > 0 || r.vendorId || r.billNumber.trim() || r.description.trim() || r.payments.length > 0);
 
 // Many stockable purchase bills at once, one per row, by their amount. With Track COGS on their items are added later. With it off there is nothing to
-// add: each bill is booked to the Purchases account (or one of its sub-accounts). Everything else (VAT, the supplier's balance, payments) is as on any bill.
-export function AmountPurchaseGrid({ vendors: vendorsProp, categories, cashBankAccounts, vendorBalances, vatRate, pending = false, onDirtyChange }: { vendors: Vendor[]; categories: Account[]; cashBankAccounts: CashBankGroup[]; vendorBalances: Record<string, number>; vatRate: number; /** Track COGS is on: the items are added later, so there is no category to choose. */ pending?: boolean; onDirtyChange?: (dirty: boolean) => void }) {
+// add: each bill is booked to the purchase group picked for it. Everything else (VAT, the supplier's balance, payments) is as on any bill.
+export function AmountPurchaseGrid({ vendors: vendorsProp, groups, lastGroups = {}, cashBankAccounts, vendorBalances, vatRate, pending = false, onDirtyChange }: { vendors: Vendor[]; groups: PurchaseGroups; /** The group last used for each supplier. */ lastGroups?: Record<string, string>; cashBankAccounts: CashBankGroup[]; vendorBalances: Record<string, number>; vatRate: number; /** Track COGS is on: the items are added later, so there is no category to choose. */ pending?: boolean; onDirtyChange?: (dirty: boolean) => void }) {
   const router = useRouter();
   const toast = useToast();
   const { report, dialog } = useProblem();
   const [vendors, addVendor] = useWithAdded(vendorsProp);
-  const defaultCategory = categories[0]?.id ?? "";
-  const blank = (): Row => ({ billDate: todayIso(), vendorId: "", billNumber: "", billType: "no_bill", categoryId: defaultCategory, description: "", amount: "", nonTaxable: "", payments: [] });
+  const showGroups = !pending && hasGroups(groups.choices);
+  const groupOf = (r: Row) => r.categoryId || startingGroup(groups.choices, lastGroups[r.vendorId]);
+  const blank = (): Row => ({ billDate: todayIso(), vendorId: "", billNumber: "", billType: "no_bill", categoryId: "", description: "", amount: "", nonTaxable: "", payments: [] });
   const [rows, setRows] = useState<Row[]>(() => Array.from({ length: MIN_ROWS }, blank));
   const [paying, setPaying] = useState<number | null>(null);
   const confirmYear = useConfirmYear();
@@ -84,14 +87,14 @@ export function AmountPurchaseGrid({ vendors: vendorsProp, categories, cashBankA
       const f = figures(r);
       if (!r.billDate) return report(`Row ${i + 1}: enter the bill date.`, null);
       if (!(f.before > 0)) return report(`Row ${i + 1}: enter the amount.`, null);
-      if (!pending && !r.categoryId) return report(`Row ${i + 1}: choose where it is booked.`, null);
+      if (!pending && !groupOf(r)) return report(`Row ${i + 1}: choose the group this purchase belongs to.`, `[data-field="group-${i}"]`);
       if (f.paid - f.total > 0.004) return report(`Row ${i + 1}: the payment (${money(f.paid)}) can't be more than the bill total (${money(f.total)}).`, null);
       if (f.total - f.paid > 0.004 && !r.vendorId) return report(`Row ${i + 1}: choose a supplier. The unpaid ${money(f.total - f.paid)} is owed to them.`, null);
     }
     if (!(await confirmYear(filled.map(({ r }) => r.billDate)))) return;
     setSaving(true);
     try {
-      const payload: AmountPurchaseRow[] = filled.map(({ r }) => ({ billDate: r.billDate, vendorId: r.vendorId, billNumber: r.billNumber.trim(), billType: r.billType, categoryId: r.categoryId, description: r.description.trim(), amount: r.billType === "vat" ? parseFloat(r.amount) || 0 : parseFloat(r.nonTaxable) || 0, nonTaxable: r.billType === "vat" ? parseFloat(r.nonTaxable) || 0 : 0, discount: 0, payments: r.payments }));
+      const payload: AmountPurchaseRow[] = filled.map(({ r }) => ({ billDate: r.billDate, vendorId: r.vendorId, billNumber: r.billNumber.trim(), billType: r.billType, categoryId: pending ? "" : groupOf(r), description: r.description.trim(), amount: r.billType === "vat" ? parseFloat(r.amount) || 0 : parseFloat(r.nonTaxable) || 0, nonTaxable: r.billType === "vat" ? parseFloat(r.nonTaxable) || 0 : 0, discount: 0, payments: r.payments }));
       const result = pending ? await recordPendingPurchases({ rows: payload }) : await recordAmountPurchases({ rows: payload });
       if (result.ok) {
         toast.success(`${result.saved} purchase${result.saved === 1 ? "" : "s"} recorded`);
@@ -120,7 +123,7 @@ export function AmountPurchaseGrid({ vendors: vendorsProp, categories, cashBankA
       <p className="text-sm text-ink-2">
         {pending
           ? "Enter each purchase bill by its amount now and add the items later. On a VAT bill, enter any part with no VAT as the non-taxable amount. The amount waits in Purchases awaiting item details, and stock does not change until you add the items on the bill. VAT is added for a VAT bill, and anything unpaid is owed to the supplier."
-          : "Enter each purchase bill by its amount. There are no items to pick (on a VAT bill, enter any part with no VAT as the non-taxable amount): the amount is booked to Purchases, VAT is added for a VAT bill, and anything unpaid is owed to the supplier."}
+          : `Enter each purchase bill by its amount. There are no items to pick (on a VAT bill, enter any part with no VAT as the non-taxable amount): the amount goes to ${showGroups ? "the group you choose" : "Purchases"}, VAT is added for a VAT bill, and anything unpaid is owed to the supplier.`}
       </p>
       <div className="overflow-x-auto rounded-lg border border-line bg-surface">
         <table className="w-full min-w-[1230px] border-collapse text-[13px]">
@@ -131,7 +134,7 @@ export function AmountPurchaseGrid({ vendors: vendorsProp, categories, cashBankA
               <th className="px-1.5 py-1.5 font-medium">Supplier</th>
               <th className="px-1.5 py-1.5 font-medium">Bill no.</th>
               <th className="px-1.5 py-1.5 font-medium">Bill type</th>
-              {categories.length > 1 && <th className="px-1.5 py-1.5 font-medium">Booked to</th>}
+              {showGroups && <th className="px-1.5 py-1.5 font-medium">Group</th>}
               <th className="px-1.5 py-1.5 font-medium">Note</th>
               <th className="px-1.5 py-1.5 text-right font-medium">Taxable amount</th>
               <th className="px-1.5 py-1.5 text-right font-medium" title="On a VAT bill, the part with no VAT (saved as exempt). On any other bill, the whole amount.">Non-taxable amount</th>
@@ -166,15 +169,9 @@ export function AmountPurchaseGrid({ vendors: vendorsProp, categories, cashBankA
                       ))}
                     </Select>
                   </td>
-                  {categories.length > 1 && (
+                  {showGroups && (
                     <td className={cell}>
-                      <Select value={r.categoryId} onChange={(e) => set(i, { categoryId: e.target.value })} className={`${small} w-40`}>
-                        {categories.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </Select>
+                      <PurchaseGroupSelect value={groupOf(r)} groups={groups} onChange={(v) => set(i, { categoryId: v })} aria-label={`Row ${i + 1} group`} data-field={`group-${i}`} className={`${controlClass} ${small} w-40`} />
                     </td>
                   )}
                   <td className={cell}>

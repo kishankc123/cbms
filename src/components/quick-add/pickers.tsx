@@ -94,6 +94,7 @@ export function ItemSelect({ onAdded, placeholder, ...rest }: Common & { onAdded
                 units={options.units}
                 groups={options.groups}
                 categories={options.categories}
+                costGroups={options.costGroups}
                 onCreated={(item) => {
                   setOpen(false);
                   onAdded(item);

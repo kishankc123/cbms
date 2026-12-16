@@ -5,11 +5,13 @@ import { getCurrentTaxRate } from "@/lib/compliance/tax-rates";
 import { paymentModesByBill } from "@/lib/purchases/bill-payment-modes";
 import { vendors, purchaseBills } from "@/db/schema";
 import { requireTenantSession } from "@/lib/session";
+import { getCostGroups } from "@/lib/ledger/cost-groups";
 import { PageHeader } from "@/components/ui/page-header";
 import { getCashBankAccounts } from "@/lib/ledger/cash-bank-accounts";
 import { getCogsSubGroups } from "@/lib/ledger/control-accounts";
 import { getSupplierBalances } from "@/lib/ledger/supplier-balances";
 import { getPurchaseCategories } from "@/lib/ledger/purchases-accounts";
+import { getStockItemNames } from "@/lib/inventory/stock";
 import { getActiveFiscalYear } from "@/lib/fiscal";
 import { splitByYear, yearViewOf } from "@/lib/fiscal-view";
 import { FiscalYearNote } from "@/components/fiscal-year-note";
@@ -22,18 +24,21 @@ export default async function ConsumablePurchasePage() {
   if (denied) return denied;
   const session = await requireTenantSession();
 
-  const [vendorList, billList, categoryAccounts, cashBankAccounts, vatRate, vendorBalances, purchaseCategories] = await Promise.all([
+  const [vendorList, billList, categoryAccounts, cashBankAccounts, vatRate, vendorBalances, purchaseCategories, everyGroup, stockItemNames] = await Promise.all([
     db.select().from(vendors).where(eq(vendors.tenantId, session.tenantId)).orderBy(asc(vendors.name)),
     db
       .select()
       .from(purchaseBills)
       .where(and(eq(purchaseBills.tenantId, session.tenantId), eq(purchaseBills.purchaseType, "cash")))
       .orderBy(desc(purchaseBills.billDate)),
-    getCogsSubGroups(session.tenantId),
+    getCostGroups(session.tenantId),
     getCashBankAccounts(session.tenantId),
     getCurrentTaxRate(session.tenantId, "vat"),
     getSupplierBalances(session.tenantId),
     getPurchaseCategories(session.tenantId),
+    // Editing also offers groups switched off since, as a bill may be booked to one.
+    getCogsSubGroups(session.tenantId),
+    getStockItemNames(session.tenantId),
   ]);
 
   // The list and its totals follow the fiscal year picked in the top bar.
@@ -51,10 +56,11 @@ export default async function ConsumablePurchasePage() {
         yearNote={<FiscalYearNote key="year" code={year?.code ?? null} hidden={shown.hidden} one="purchase" many="purchases" />}
         paymentModes={paymentModes}
         categoryAccounts={categoryAccounts}
-        editCategoryAccounts={[...categoryAccounts, ...purchaseCategories]}
+        editCategoryAccounts={[...everyGroup, ...purchaseCategories]}
         cashBankAccounts={cashBankAccounts}
         vendorBalances={vendorBalances}
         vatRate={vatRate}
+        stockItemNames={stockItemNames}
       />
     </div>
   );

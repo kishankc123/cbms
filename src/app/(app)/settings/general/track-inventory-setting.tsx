@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { controlClass } from "@/components/ui/field";
 import { DatePicker } from "@/components/calendar/date-picker";
 import { todayIso } from "@/lib/calendar";
+import { PurchaseGroupSelect } from "@/components/purchase-group-select";
+import { hasGroups, startingGroup } from "@/lib/ledger/purchase-group-rules";
 import type { CogsSwitchSummary } from "@/lib/inventory/cogs-switch";
 import { getTrackCogsSummary, updateOverviewStockLosses, updateTrackInventory } from "../actions";
 import { settingsCard } from "../ui";
@@ -30,14 +32,18 @@ export function TrackInventorySetting({ track, canEdit, stockLosses }: { track: 
   const [leaving, setLeaving] = useState<CogsSwitchSummary | null>(null);
   const [moveToCost, setMoveToCost] = useState(false);
   const [moveDate, setMoveDate] = useState(todayIso());
+  // What to do with the purchases still waiting for item details.
+  const [recordPending, setRecordPending] = useState(true);
+  const [pendingGroup, setPendingGroup] = useState("");
 
-  async function save(next: boolean, moveStockToCostOn?: string) {
+  async function save(next: boolean, moveStockToCostOn?: string, recordPendingIn?: string) {
     setBusy(true);
     try {
-      await updateTrackInventory({ track: next, ...(moveStockToCostOn ? { moveStockToCostOn } : {}) });
+      const { left } = await updateTrackInventory({ track: next, ...(moveStockToCostOn ? { moveStockToCostOn } : {}), ...(recordPendingIn ? { recordPendingIn } : {}) });
       setValue(next);
       setLeaving(null);
       toast.success(next ? "Track COGS is on" : "Track COGS is off");
+      if (left.length > 0) report(`Track COGS is off. ${count(left.length, "bill was", "bills were")} left waiting: ${left.map((l) => `${l.billNumber} (${l.reason})`).join(", ")}.`, null);
       router.refresh();
     } catch (e) {
       report(e instanceof Error ? e.message : "Could not save the setting", null);
@@ -57,7 +63,10 @@ export function TrackInventorySetting({ track, canEdit, stockLosses }: { track: 
     }
     setBusy(true);
     try {
-      setLeaving(await getTrackCogsSummary());
+      const summary = await getTrackCogsSummary();
+      setLeaving(summary);
+      setRecordPending(true);
+      setPendingGroup(startingGroup(summary.groups.choices));
       setMoveToCost(false);
       setMoveDate(todayIso());
     } catch (e) {
@@ -97,7 +106,7 @@ export function TrackInventorySetting({ track, canEdit, stockLosses }: { track: 
       <p className="text-sm text-[var(--text-secondary)]">Whether the lines of your purchases and sales are linked to stock items. Purchases are entered under Consumable purchase and Stockable purchase either way.</p>
       <div className="space-y-2">
         {option(true, "Track COGS", "Stockable purchase and sales lines are picked from your items. Stock, average cost and cost of goods sold are worked out for you.")}
-        {option(false, "Do not track COGS", "Stockable purchase and sales lines are typed as text. Purchases are booked to a Purchases account, no quantities or cost of goods sold are worked out, and the Overview shows total purchases. Supplier ledger, VAT, payments and payable ageing work as usual.")}
+        {option(false, "Do not track COGS", "Stockable purchase and sales lines are typed as text. Purchases are booked at once to the group you choose (your groups under Cost of Goods Sold, or Purchases if you have none), no quantities or cost of goods sold are worked out, and the Overview shows total purchases. Supplier ledger, VAT, payments and payable ageing work as usual.")}
       </div>
 
       {leaving && (
@@ -105,11 +114,30 @@ export function TrackInventorySetting({ track, canEdit, stockLosses }: { track: 
           <p className="font-medium">Before you turn Track COGS off</p>
           <ul className="list-disc space-y-1 pl-5 text-xs">
             <li>{count(leaving.itemPurchases, "stockable purchase was", "stockable purchases were")} entered with items. They stay as they are and are still edited with items.</li>
-            {leaving.pendingPurchases > 0 && <li>{count(leaving.pendingPurchases, "purchase is", "purchases are")} still waiting for item details. You can still add the items.</li>}
+            {leaving.pendingPurchases > 0 && <li>{count(leaving.pendingPurchases, "purchase is", "purchases are")} still waiting for item details ({money(leaving.pendingAmount)}).</li>}
             <li>{count(leaving.stockSales, "sales invoice carries", "sales invoices carry")} a cost of goods sold. It stays, also when they are edited.</li>
             <li>The Inventory account holds {money(leaving.inventoryBalance)}.</li>
             <li>You can switch on any date, but a month with both methods mixes cost of goods sold and total purchases. Switching at the start of a period reads best.</li>
           </ul>
+          {leaving.pendingPurchases > 0 && (
+            <fieldset className="space-y-2 text-xs">
+              <legend className="mb-1 font-medium">What should happen to the purchases waiting for item details?</legend>
+              <label className="flex items-start gap-2">
+                <input type="radio" name="pendingPurchases" className="mt-0.5" checked={recordPending} onChange={() => setRecordPending(true)} />
+                <span>Record them as purchases on their own dates, so they count in your purchases and profit. They will not ask for items again.</span>
+              </label>
+              {recordPending && hasGroups(leaving.groups.choices) && (
+                <label className="flex flex-wrap items-center gap-2 pl-6">
+                  Group
+                  <PurchaseGroupSelect value={pendingGroup} groups={leaving.groups} onChange={setPendingGroup} className={`${controlClass} !w-52`} />
+                </label>
+              )}
+              <label className="flex items-start gap-2">
+                <input type="radio" name="pendingPurchases" className="mt-0.5" checked={!recordPending} onChange={() => setRecordPending(false)} />
+                <span>Leave them for now. They are not counted as purchases until you record them under Stockable purchase, where each bill can have its own group.</span>
+              </label>
+            </fieldset>
+          )}
           {hasStock && (
             <fieldset className="space-y-2 text-xs">
               <legend className="mb-1 font-medium">What should happen to the Inventory balance?</legend>
@@ -132,7 +160,11 @@ export function TrackInventorySetting({ track, canEdit, stockLosses }: { track: 
             </fieldset>
           )}
           <div className="flex gap-2">
-            <Button variant="primary" loading={busy} onClick={() => void save(false, hasStock && moveToCost ? moveDate : undefined)}>
+            <Button variant="primary" loading={busy} onClick={() => {
+              const record = leaving.pendingPurchases > 0 && recordPending;
+              if (record && !pendingGroup) return report("Choose the group for the purchases waiting for item details.", null);
+              void save(false, hasStock && moveToCost ? moveDate : undefined, record ? pendingGroup : undefined);
+            }}>
               Turn off Track COGS
             </Button>
             <Button variant="ghost" disabled={busy} onClick={() => setLeaving(null)}>

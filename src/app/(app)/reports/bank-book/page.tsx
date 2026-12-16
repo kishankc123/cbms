@@ -5,7 +5,9 @@ import { db } from "@/db";
 import { accounts } from "@/db/schema";
 import { requireTenantSession, can } from "@/lib/session";
 import { generalLedger } from "@/lib/ledger/reports";
-import { validateADDate } from "@/lib/calendar";
+import { todayIso, validateADDate } from "@/lib/calendar";
+import { ledgerRange } from "@/lib/ledger/ledger-range";
+import { LEDGER_PAGE } from "@/lib/ledger/ledger-page-size";
 import { getFiscalRange, getActiveFiscalYear, fiscalYearDefaultRange } from "@/lib/fiscal";
 import { BankBookView } from "./bank-book-view";
 import { BackButton } from "@/components/ui/back-button";
@@ -18,14 +20,13 @@ export default async function BankBookPage({ searchParams }: { searchParams: Pro
   if (!can(session, "bank_reconciliation", "view")) throw new Error("Not permitted");
   const sp = await searchParams;
   const [fiscal, activeFiscalYear] = await Promise.all([getFiscalRange(session.tenantId), getActiveFiscalYear(session.tenantId)]);
-  const dflt = fiscalYearDefaultRange(activeFiscalYear, session.calendar);
-  let from = asIso(sp.from) ?? dflt.from;
-  const to = asIso(sp.to) ?? dflt.to;
-  if (from > to) from = to;
+  const year = "allTime" in activeFiscalYear ? null : { from: activeFiscalYear.startDate, to: activeFiscalYear.endDate };
+  const asked = ledgerRange({ from: asIso(sp.from), to: asIso(sp.to) }, year, fiscalYearDefaultRange(activeFiscalYear, session.calendar), session.calendar, todayIso());
+  const to = asked.to;
   // The books begin on the books start date: a report cannot start before it, and the opening balances are then its opening line.
   const booksStart = (await getBooksStart(session.tenantId)).date;
-  const span = clampToBooksStart({ from, to }, booksStart);
-  from = span.from;
+  const span = clampToBooksStart(asked, booksStart);
+  const from = span.from;
 
   const list = await db
     .select({ id: accounts.id, code: accounts.code, name: accounts.name })
@@ -35,7 +36,7 @@ export default async function BankBookPage({ searchParams }: { searchParams: Pro
 
   const accountId = typeof sp.account === "string" && list.some((a) => a.id === sp.account) ? sp.account : null;
   const ledger = accountId
-    ? await generalLedger(session.tenantId, accountId, new Date(from + "T00:00:00Z"), new Date(to + "T00:00:00Z"))
+    ? await generalLedger(session.tenantId, accountId, new Date(from + "T00:00:00Z"), new Date(to + "T00:00:00Z"), { showReversed: false, limit: LEDGER_PAGE })
     : null;
 
   return (
@@ -55,6 +56,11 @@ export default async function BankBookPage({ searchParams }: { searchParams: Pro
           ledger && {
             accountLabel: `${ledger.account.code} — ${ledger.account.name}`,
             openingBalance: ledger.openingBalance,
+            totalDebit: ledger.totalDebit,
+            totalCredit: ledger.totalCredit,
+            closingBalance: ledger.closingBalance,
+            count: ledger.count,
+            reversedPairs: ledger.reversedPairs,
             lines: ledger.lines.map((l) => ({
               entryId: l.entryId,
               isReversed: l.isReversed,

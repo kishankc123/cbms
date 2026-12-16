@@ -13,10 +13,13 @@ import { createPurchaseReturn } from "./actions";
 import { useProblem, type FieldRules } from "@/components/problem-dialog";
 import { DatePicker } from "@/components/calendar/date-picker";
 import { todayIso } from "@/lib/calendar";
+import { PurchaseGroupSelect } from "@/components/purchase-group-select";
+import { hasGroups, lineGroups, startingGroup } from "@/lib/ledger/purchase-group-rules";
+import type { PurchaseGroups } from "@/lib/ledger/cost-groups";
 import { AmountInput } from "@/components/ui/amount-input";
 import { LINE_TREATMENTS, isTreatment, lineVatRate, splitByTreatment, type LineTreatment } from "@/lib/purchases/vat-lines";
 type Vendor = { id: string; name: string };
-type Item = { id: string; name: string; purchasePrice: string; purchaseVatTreatment?: string };
+type Item = { id: string; name: string; purchasePrice: string; purchaseVatTreatment?: string; cogsAccountId?: string | null };
 
 type LineRow = {
   itemId: string;
@@ -28,6 +31,8 @@ type LineRow = {
   taxTreatment: LineTreatment;
   /** Typed lines, with project accounting on: the project the original cost was on. */
   projectId?: string;
+  /** Typed lines: the group the goods were booked to when bought. */
+  categoryId?: string;
 };
 
 const MIN_LINES = 4;
@@ -78,6 +83,8 @@ export function PurchaseReturnForm({
   items: itemsProp,
   trackCogs,
   hasOldStock,
+  groups,
+  lastGroups,
   suggestions,
   vatRate,
   onDirtyChange,
@@ -88,6 +95,9 @@ export function PurchaseReturnForm({
   trackCogs: boolean;
   /** Goods bought while Track COGS was on are still held in stock, so they can be returned as items. */
   hasOldStock: boolean;
+  /** The groups typed goods can come off, and the one last used for each supplier. */
+  groups: PurchaseGroups;
+  lastGroups: Record<string, string>;
   suggestions: Item[];
   vatRate: number;
   onDirtyChange?: (dirty: boolean) => void;
@@ -141,7 +151,7 @@ export function PurchaseReturnForm({
   function typeDescription(i: number, text: string, match: Item | undefined) {
     setLines((prev) =>
       prev.map((l, idx) =>
-        idx !== i ? l : { ...l, description: text, ...(match && !l.rate ? { rate: match.purchasePrice, taxTreatment: isTreatment(match.purchaseVatTreatment) ? match.purchaseVatTreatment : l.taxTreatment } : {}) }
+        idx !== i ? l : { ...l, description: text, ...(match?.cogsAccountId && !l.categoryId && groups.choices.some((g) => g.id === match.cogsAccountId) ? { categoryId: match.cogsAccountId } : {}), ...(match && !l.rate ? { rate: match.purchasePrice, taxTreatment: isTreatment(match.purchaseVatTreatment) ? match.purchaseVatTreatment : l.taxTreatment } : {}) }
       )
     );
   }
@@ -154,6 +164,8 @@ export function PurchaseReturnForm({
     setLines((prev) => (prev.length > 1 ? prev.filter((_, idx) => idx !== i) : prev));
   }
 
+  const showGroups = typed && hasGroups(groups.choices);
+  const lineGroup = lineGroups(lines.map((l) => l.categoryId), startingGroup(groups.choices, lastGroups[vendorId]));
   const computedLines = lines.map((l) => computeLine(l, withVat ? vatRate : 0));
   const grandGross = computedLines.reduce((s, c) => s + c.gross, 0);
   const split = splitByTreatment(withVat ? "vat" : "none", computedLines.map((c, i) => ({ taxable: c.taxable, taxTreatment: lines[i].taxTreatment })));
@@ -183,6 +195,9 @@ export function PurchaseReturnForm({
       if (errors[key]) return report(errors[key]!, target);
     }
 
+    const noGroup = showGroups ? lines.findIndex((l, i) => isLineComplete(l) && !lineGroup[i]) : -1;
+    if (noGroup >= 0) return report(`Line ${noGroup + 1}: choose the group these goods were bought under.`, `[data-field="group-${noGroup}"]`);
+
     if (!(await confirmYear(noteDate))) return;
     setSaving(true);
     try {
@@ -192,13 +207,14 @@ export function PurchaseReturnForm({
         vendorId,
         withVat,
         ...(!trackCogs && oldStock ? { oldStock: true } : {}),
-        lines: lines.filter(isLineComplete).map((l) => ({
+        lines: lines.map((l, i) => ({ ...l, categoryId: lineGroup[i] })).filter(isLineComplete).map((l) => ({
           itemId: typed ? null : l.itemId || null,
           description: l.description.trim(),
           rate: parseFloat(l.rate) || 0,
           quantity: parseFloat(l.quantity) || 0,
           discount: parseFloat(l.discount) || 0,
           ...(withVat && l.taxTreatment !== "taxable" ? { taxTreatment: l.taxTreatment } : {}),
+          ...(typed && l.categoryId ? { categoryId: l.categoryId } : {}),
           ...(typed && l.projectId ? { projectId: l.projectId } : {}),
         })),
       });
@@ -298,6 +314,7 @@ export function PurchaseReturnForm({
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Gross</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Discount</th>
                 {withVat && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">VAT</th>}
+                {showGroups && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Group</th>}
                 {showLineProjects && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Project</th>}
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Amount</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">VAT amount</th>
@@ -371,6 +388,11 @@ export function PurchaseReturnForm({
                             </option>
                           ))}
                         </select>
+                      </td>
+                    )}
+                    {showGroups && (
+                      <td className="px-1 py-1 text-center">
+                        <PurchaseGroupSelect value={lineGroup[i]} groups={groups} onChange={(v) => updateLine(i, "categoryId", v)} aria-label={`Line ${i + 1} group`} data-field={`group-${i}`} className={`w-[150px] ${cellInputCls}`} />
                       </td>
                     )}
                     {showLineProjects && (

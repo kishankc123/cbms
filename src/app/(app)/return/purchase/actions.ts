@@ -13,7 +13,7 @@ import { getOrCreateSupplierPayableAccountId } from "@/lib/ledger/subledger-acco
 import { assertPeriodOpen } from "@/lib/compliance/period-lock";
 import { resettleParty } from "@/lib/ledger/party-settlement";
 import { allocateProportional, assertInventoryDate, assertItemsUsable, assertStockTimeline, getTrackInventory, moveStock, unwindStock } from "@/lib/inventory/stock";
-import { getOrCreatePurchasesAccount } from "@/lib/ledger/purchases-accounts";
+import { withPurchaseGroup } from "@/lib/ledger/cost-groups";
 import { recalculateAfter } from "@/lib/inventory/recalc";
 import { inputVatClaimable } from "@/lib/purchases/vat";
 import { getTaxRate } from "@/lib/compliance/tax-rates";
@@ -48,7 +48,7 @@ function refresh() {
 /**
  * Records a purchase return (credit note to the supplier): goods sent back. It undoes part of a purchase:
  *   Dr the supplier's payable account (total)  /  Cr Inventory (taxable) + Cr Tax Receivable (input VAT)
- * and takes the quantity out of stock. With Track COGS off the lines are typed text: Purchases is credited instead of Inventory and no stock moves,
+ * and takes the quantity out of stock. With Track COGS off the lines are typed text: the purchase group of each is credited instead of Inventory and no stock moves,
  * unless the goods are ones still held in stock (`oldStock`).
  */
 export async function createPurchaseReturn(input: PurchaseReturnInput) {
@@ -83,14 +83,15 @@ export async function createPurchaseReturn(input: PurchaseReturnInput) {
   const vatRate = input.withVat ? await getTaxRate(session.tenantId, "vat", input.noteDate) : 0;
 
   // As on a purchase invoice, the treatment is kept only on a VAT return and only when it is not simply taxable.
-  const validLines = input.lines
+  const entered = input.lines
     .filter((l) => l.quantity > 0 && l.rate > 0)
     .map((l): PurchaseLineItem => {
       const { taxTreatment, ...rest } = l;
       return input.withVat && taxTreatment && taxTreatment !== "taxable" ? { ...rest, taxTreatment } : rest;
     });
-  if (validLines.length === 0) throw new Error("Add at least one line with a rate and quantity");
-  if (typed && validLines.some((l) => l.itemId)) throw new Error("Track COGS is off, so lines are typed as text. To send back goods held in stock, choose the option for old stock items.");
+  if (entered.length === 0) throw new Error("Add at least one line with a rate and quantity");
+  if (typed && entered.some((l) => l.itemId)) throw new Error("Track COGS is off, so lines are typed as text. To send back goods held in stock, choose the option for old stock items.");
+  const validLines = typed ? await withPurchaseGroup(session.tenantId, entered) : entered;
   if (!tracking && keepStock && validLines.some((l) => !l.itemId)) throw new Error("Choose the stock item on every line of a return of old stock items");
   await assertItemsUsable(session.tenantId, validLines);
   await assertInventoryDate(session.tenantId, input.noteDate, validLines, { keepStock });
@@ -106,9 +107,9 @@ export async function createPurchaseReturn(input: PurchaseReturnInput) {
   // Typed lines may name the project the original cost was on: the credit then comes off that project's cost.
   if (typed) await resolveLineProjects(session.tenantId, validLines);
   const apId = await getOrCreateSupplierPayableAccountId(session.tenantId, input.vendorId);
-  // What the goods were booked to comes off: Purchases for typed lines, otherwise Inventory.
-  const goodsAccount = typed ? await getOrCreatePurchasesAccount(session.tenantId) : await findControlAccount(session.tenantId, ["1200"], "Inventory");
-  if (!goodsAccount) throw new Error("No Inventory account found — add one to the Chart of Accounts first");
+  // What the goods were booked to comes off: the group of each typed line, otherwise Inventory.
+  const inventory = typed ? null : await findControlAccount(session.tenantId, ["1200"], "Inventory");
+  if (!typed && !inventory) throw new Error("No Inventory account found — add one to the Chart of Accounts first");
   // Without a VAT registration the VAT on the original purchase was part of the cost, so it comes back off the same account.
   const claimable = await inputVatClaimable(session.tenantId);
   let taxReceivableId: string | null = null;
@@ -148,13 +149,15 @@ export async function createPurchaseReturn(input: PurchaseReturnInput) {
     const lines: PostLineInput[] = [
       { accountId: apId, debitAmount: total, description: `Credit note ${noteNumber}` },
     ];
-    // One credit for each project the lines name (typed lines only); the rest comes off the account with no project.
-    const credits = new Map<string | null, number>();
+    // Typed lines: one credit for each group and project they name. Stock items come off Inventory, with no project.
+    const credits = new Map<string, { accountId: string; project: string | null; amount: number }>();
     validLines.forEach((l, i) => {
       const project = typed ? l.projectId || null : null;
-      credits.set(project, round2((credits.get(project) ?? 0) + (taxReceivableId ? computed[i].taxable : computed[i].taxable + computed[i].vat)));
+      const accountId = inventory?.id ?? (l.categoryId as string);
+      const key = `${accountId}|${project ?? ""}`;
+      credits.set(key, { accountId, project, amount: round2((credits.get(key)?.amount ?? 0) + (taxReceivableId ? computed[i].taxable : computed[i].taxable + computed[i].vat)) });
     });
-    for (const [project, amount] of credits) lines.push({ accountId: goodsAccount.id, creditAmount: amount, ...(project ? { projectId: project } : {}), description: `Purchase return ${noteNumber}` });
+    for (const { accountId, project, amount } of credits.values()) lines.push({ accountId, creditAmount: amount, ...(project ? { projectId: project } : {}), description: `Purchase return ${noteNumber}` });
     if (taxAmount > 0 && taxReceivableId) lines.push({ accountId: taxReceivableId, creditAmount: taxAmount, description: `Tax on purchase return ${noteNumber}` });
     await postJournalEntry({
       tenantId: session.tenantId,

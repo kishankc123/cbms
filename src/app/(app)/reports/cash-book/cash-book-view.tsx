@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { ReportFilter } from "@/components/calendar/report-filter";
 import { D } from "@/components/calendar/date-text";
 import { EntryPopup } from "@/components/ledger/entry-popup";
 import { ReversalTags, ReversedToggle } from "@/components/ledger/reversal-ui";
-import { visibleLedgerLines } from "@/lib/ledger/ledger-lines";
+import { ShowMoreRow, useLedgerLines, type LedgerPage } from "../use-ledger-lines";
 import type { DateRange } from "@/lib/calendar";
 import type { CashBookLine } from "@/lib/ledger/reports";
 
@@ -15,14 +15,15 @@ const csvCell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` 
 export function CashBookView({
   accountLabels,
   openingBalance,
-  lines,
+  first,
   from,
   to,
   fiscal,
 }: {
   accountLabels: string[];
   openingBalance: number;
-  lines: CashBookLine[];
+  /** The first page of lines, and what the whole period adds up to. */
+  first: LedgerPage<CashBookLine>;
   from: string;
   to: string;
   fiscal: DateRange | null;
@@ -30,14 +31,14 @@ export function CashBookView({
   const showAccountColumn = accountLabels.length > 1;
   const [openEntry, setOpenEntry] = useState<string | null>(null);
   // Reversed (voided or edited) entries are hidden unless asked for; the balance is worked out again without them.
-  const [showReversed, setShowReversed] = useState(false);
-  const shown = useMemo(() => visibleLedgerLines(lines, openingBalance, showReversed), [lines, openingBalance, showReversed]);
-  const totalDebit = shown.lines.reduce((s, l) => s + l.debit, 0);
-  const totalCredit = shown.lines.reduce((s, l) => s + l.credit, 0);
+  const { page, showReversed, setShowReversed, waiting, busy, showMore, allLines, dialog } = useLedgerLines<CashBookLine>(first, { book: "cash", accountId: null, from, to });
+  const shown = page ?? first;
 
-  function exportCsv() {
+  async function exportCsv() {
+    const all = await allLines();
+    if (!all) return;
     const header = ["Date", "Reference", "Description", ...(showAccountColumn ? ["Account"] : []), "Debit", "Credit", "Balance"];
-    const rows = shown.lines.map((l) => [
+    const rows = all.map((l) => [
       l.entryDate,
       l.referenceNumber ?? "",
       l.description ?? l.memo ?? "",
@@ -64,14 +65,14 @@ export function CashBookView({
           {accountLabels.join(", ") || "No cash account found"} · <D value={from} /> – <D value={to} />
         </p>
         <div className="flex items-center gap-4">
-          <ReversedToggle checked={showReversed} onChange={setShowReversed} hiddenPairs={shown.hiddenPairs} />
-          <button type="button" onClick={exportCsv} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-line-strong bg-surface px-3 py-[5px] text-[13px] font-medium text-ink transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-50">
-            Export CSV
+          <ReversedToggle checked={showReversed} onChange={setShowReversed} hiddenPairs={shown.reversedPairs} />
+          <button type="button" onClick={exportCsv} disabled={busy !== null || waiting} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-line-strong bg-surface px-3 py-[5px] text-[13px] font-medium text-ink transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-50">
+            {busy === "export" ? "Exporting..." : "Export CSV"}
           </button>
         </div>
       </div>
 
-      <table className="border-collapse text-[13px] w-full">
+      <table aria-busy={waiting} className={`border-collapse text-[13px] w-full ${waiting ? "opacity-60" : ""}`}>
         <thead className="text-left text-xs text-ink-2 [&_th]:whitespace-nowrap [&_th]:border-b [&_th]:border-line [&_th]:bg-app">
           <tr>
             <th className="px-2.5 py-1.5 font-medium">Date</th>
@@ -124,15 +125,17 @@ export function CashBookView({
               </td>
             </tr>
           )}
+          <ShowMoreRow shown={shown.lines.length} count={shown.count} colSpan={showAccountColumn ? 7 : 6} loading={busy === "more"} onMore={showMore} />
           <tr className="border-t-2 border-gray-300 font-medium">
             <td className="px-2.5 py-1.5" colSpan={showAccountColumn ? 4 : 3}>Totals</td>
-            <td className="px-2.5 py-1.5 text-right">{fmt(totalDebit)}</td>
-            <td className="px-2.5 py-1.5 text-right">{fmt(totalCredit)}</td>
-            <td className="px-2.5 py-1.5 text-right">{fmt(shown.lines.at(-1)?.runningBalance ?? openingBalance)}</td>
+            <td className="px-2.5 py-1.5 text-right">{fmt(shown.totalDebit)}</td>
+            <td className="px-2.5 py-1.5 text-right">{fmt(shown.totalCredit)}</td>
+            <td className="px-2.5 py-1.5 text-right">{fmt(shown.closingBalance)}</td>
           </tr>
         </tbody>
       </table>
       {openEntry && <EntryPopup entryId={openEntry} scope="bank" onClose={() => setOpenEntry(null)} />}
+      {dialog}
     </div>
   );
 }

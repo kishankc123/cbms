@@ -82,6 +82,7 @@ export function BillsTable({
   bills,
   paymentModes,
   onEdit,
+  onRecord,
   markStock = false,
 }: {
   vendors: Vendor[];
@@ -89,6 +90,8 @@ export function BillsTable({
   /** The payment modes each bill was paid with, by bill id. */
   paymentModes: Record<string, string[]>;
   onEdit?: (billId: string) => void;
+  /** With Track COGS off: records a bill that waited for item details as an ordinary purchase, in place of adding its items. */
+  onRecord?: (billId: string) => void;
   /** With Track COGS off, marks the bills that were entered with stock items: they are still edited that way. */
   markStock?: boolean;
 }) {
@@ -296,7 +299,7 @@ export function BillsTable({
                   )}
                   {b.detailsPending && b.status !== "void" && (
                     <span className="ml-2 align-middle">
-                      <StatusPill tone="pending">Details pending</StatusPill>
+                      <StatusPill tone="pending">{onRecord ? "Not in purchases" : "Details pending"}</StatusPill>
                     </span>
                   )}
                 </Td>
@@ -313,7 +316,9 @@ export function BillsTable({
                     <RowMenu
                       onOpen={() => void openDetail(b.id)}
                       items={[
-                        { label: b.detailsPending ? "Add item details" : "Edit", onClick: () => onEdit?.(b.id), hidden: b.status === "void" || !onEdit },
+                        b.detailsPending && onRecord
+                          ? { label: "Record as purchase", onClick: () => onRecord(b.id), hidden: b.status === "void" }
+                          : { label: b.detailsPending ? "Add item details" : "Edit", onClick: () => onEdit?.(b.id), hidden: b.status === "void" || !onEdit },
                         { label: "Void", onClick: () => voidRow(b), danger: true, hidden: b.status === "void" },
                       ]}
                     />
@@ -336,11 +341,14 @@ export function BillsTable({
         return (
           <DocumentDetailDialog
             detail={detail}
+            pendingLabel={onRecord ? "Not in purchases" : undefined}
             badge={row ? BADGE[stateOf(row, today)] : BADGE.unpaid}
             onClose={() => setDetail(null)}
             actions={[
               { label: "Record payment", primary: true, onClick: () => void recordPayment(detail), hidden: !detail.canPay || voided || detail.balance <= 0.005 || !detail.partyId || !row?.vendorId },
-              { label: detail.detailsPending ? "Add item details" : "Edit", onClick: () => { setDetail(null); onEdit?.(detail.id); }, hidden: voided || !detail.canEdit || !onEdit },
+              detail.detailsPending && onRecord
+                ? { label: "Record as purchase", onClick: () => { setDetail(null); onRecord(detail.id); }, hidden: voided || !detail.canEdit }
+                : { label: detail.detailsPending ? "Add item details" : "Edit", onClick: () => { setDetail(null); onEdit?.(detail.id); }, hidden: voided || !detail.canEdit || !onEdit },
               { label: "Void", danger: true, onClick: () => { setDetail(null); if (row) void voidRow(row); }, hidden: voided || !detail.canVoid || !row },
             ]}
           />

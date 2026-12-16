@@ -28,6 +28,7 @@ import { assertTrackingOn, getTrackInventory } from "@/lib/inventory/stock";
 import { isSourceReconciled, reverseReclassForSource, supplierPayableAccountIds } from "@/lib/ledger/reclass";
 import { changeReconciledPurchaseBill, type ReconciledBillEdit } from "@/lib/purchases/reconciled-bill";
 import { getOrCreatePendingPurchasesAccount } from "@/lib/ledger/purchases-accounts";
+import { movePendingToGroups, type MoveResult } from "@/lib/purchases/pending-to-groups";
 import {
   billLineItems,
   cashPurchaseEntryLines,
@@ -534,7 +535,7 @@ export type AmountPurchaseRow = {
   vendorId: string;
   billNumber: string;
   billType: CashBillType;
-  /** The Purchases account, or one of its sub-accounts. */
+  /** The purchase group it is booked to. */
   categoryId: string;
   description: string;
   amount: number;
@@ -603,11 +604,21 @@ async function recordAmountBatch(session: Awaited<ReturnType<typeof requireTenan
   return failure ? { ok: false, saved, error: failure } : { ok: true, saved };
 }
 
-/** Stockable purchases by amount with Track COGS off: booked to Purchases, with no items and nothing to add later. */
+/** Stockable purchases by amount with Track COGS off: booked to the group picked, with no items and nothing to add later. */
 export async function recordAmountPurchases(input: { rows: AmountPurchaseRow[] }): Promise<AmountPurchasesResult> {
   const session = await requireTenantSession();
   if (!can(session, "purchases", "create")) throw new Error("Not permitted");
   return recordAmountBatch(session, input.rows, false);
+}
+
+/** With Track COGS off: the purchases still waiting for item details become ordinary purchases of the groups picked. */
+export async function recordWaitingAsPurchases(input: { picks: { billId: string; categoryId: string }[] }): Promise<MoveResult> {
+  const session = await requireTenantSession();
+  if (!can(session, "purchases", "edit")) throw new Error("Not permitted");
+  if (await getTrackInventory(session.tenantId)) throw new Error("Track COGS is on, so these purchases need their items. Add the item details on each bill.");
+  const result = await movePendingToGroups({ tenantId: session.tenantId, userId: session.userId }, input.picks);
+  for (const path of ["/purchases/stockable", "/suppliers", "/dashboard", "/journal"]) revalidatePath(path);
+  return result;
 }
 
 /** Stockable purchases recorded by amount, with the items to be added later (Add item details on the bill). Stock does not move until then. */

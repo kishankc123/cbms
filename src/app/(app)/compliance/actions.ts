@@ -13,6 +13,7 @@ import {
   auditLog,
 } from "@/db/schema";
 import { requireTenantSession, can } from "@/lib/session";
+import { getTrackInventory } from "@/lib/inventory/stock";
 import { isOrgAdmin } from "@/lib/roles";
 import { listOrgUsers } from "@/lib/org-users";
 import { generateObligations } from "@/lib/compliance/engine/generate";
@@ -284,7 +285,8 @@ export async function getVatFilingNotice(itemId: string): Promise<VatFilingNotic
   if (!can(session, "compliance", "view")) throw new Error("Not permitted");
   const [item] = await db.select().from(complianceObligations).where(and(eq(complianceObligations.id, itemId), eq(complianceObligations.tenantId, session.tenantId))).limit(1);
   if (!item || item.taxTypeKey !== "vat" || item.filedBeforeSystem || !item.periodStart || !item.periodEnd) return null;
-  const bills = await db
+  // Without Track COGS no items will be added, so nothing about these bills can still change.
+  const bills = !(await getTrackInventory(session.tenantId)) ? [] : await db
     .select({ total: purchaseBills.total })
     .from(purchaseBills)
     .where(and(eq(purchaseBills.tenantId, session.tenantId), eq(purchaseBills.detailsPending, true), ne(purchaseBills.status, "void"), gte(purchaseBills.billDate, item.periodStart), lte(purchaseBills.billDate, item.periodEnd)));

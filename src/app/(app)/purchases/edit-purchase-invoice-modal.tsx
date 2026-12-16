@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { getPurchaseInvoiceForEdit, type PurchaseInvoiceEditData } from "./actions";
 import { PurchaseInvoiceForm } from "./purchase-invoice-form";
+import type { PurchaseGroups } from "@/lib/ledger/cost-groups";
 import { isItemPurchase } from "@/lib/inventory/record-method";
 
 type Vendor = { id: string; name: string };
@@ -13,6 +14,7 @@ export function EditPurchaseInvoiceModal({
   billId,
   vendors,
   items,
+  groups,
   suggestions,
   cashBankAccounts,
   vatRate,
@@ -21,6 +23,7 @@ export function EditPurchaseInvoiceModal({
   billId: string;
   vendors: Vendor[];
   items: Item[];
+  groups: PurchaseGroups;
   suggestions: Item[];
   cashBankAccounts: CashBankGroup[];
   vatRate: number;
@@ -64,6 +67,7 @@ export function EditPurchaseInvoiceModal({
             items={items}
             // The bill is edited the way it was saved, whatever Track COGS says now.
             typed={!isItemPurchase(data)}
+            groups={groups}
             suggestions={suggestions}
             cashBankAccounts={cashBankAccounts}
             vatRate={vatRate}

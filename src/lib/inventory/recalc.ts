@@ -5,8 +5,9 @@ import { assertPeriodOpen } from "@/lib/compliance/period-lock";
 import { findControlAccount } from "@/lib/ledger/control-accounts";
 import { postJournalEntry, reverseJournalEntry } from "@/lib/ledger/post";
 import { todayIso } from "@/lib/calendar";
-import { isDerived, replayCosts, type ReplayEvent } from "./cost";
-import { loadActiveEvents, recostMovement } from "./stock";
+import { isDerived, replayCosts, type ReplayEvent, type Shortfall } from "./cost";
+import { syncShortfalls } from "./shortfall";
+import { loadActiveEvents, recostMovement, type ActiveEvent } from "./stock";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -22,6 +23,9 @@ export type ItemPlan = {
   after: { quantity: number; value: number };
   lowestQuantity: number;
   lowestDate: string | null;
+  /** The history as replayed, and the cost corrections of units sold before they were bought. */
+  events: ActiveEvent[];
+  shortfalls: Shortfall[];
 };
 
 /**
@@ -52,6 +56,8 @@ export async function planItem(tenantId: string, itemId: string, override: { exc
     after: { quantity: next.finalQuantity, value: next.finalValue },
     lowestQuantity: next.lowestQuantity,
     lowestDate: next.lowestDate,
+    events: kept,
+    shortfalls: next.shortfalls,
   };
 }
 
@@ -95,6 +101,23 @@ async function sourceValueTotal(tenantId: string, sourceType: string, sourceId: 
   return round2(Math.abs(total));
 }
 
+// Where a document's cost belongs now, by account and project, from its movements. Null when some were made before that was kept.
+async function costByAccount(tenantId: string, sourceType: string, sourceId: string): Promise<Map<string, number> | null> {
+  const rows = await db.select().from(stockMovements).where(and(eq(stockMovements.tenantId, tenantId), eq(stockMovements.sourceType, sourceType), eq(stockMovements.sourceId, sourceId)));
+  const undone = new Set(rows.filter((r) => r.reversalOfId).map((r) => r.reversalOfId as string));
+  const base = new Map(rows.map((r) => [r.id, r]));
+  const out = new Map<string, number>();
+  for (const r of rows) {
+    if (r.reversalOfId || undone.has(r.id)) continue;
+    const from = r.recostOfId ? base.get(r.recostOfId) : r;
+    if (!from || undone.has(from.id)) continue;
+    if (!from.costAccountId) return null;
+    const key = `${from.costAccountId}|${from.costProjectId ?? ""}`;
+    out.set(key, round2((out.get(key) ?? 0) - Number(r.value))); // goods out are negative, and a cost (a debit)
+  }
+  return out;
+}
+
 /**
  * Makes the journal entry that books a document's cost say what its movements now say: the old entry is reversed and a new one
  * posted, both dated today (the period the correction is made in), so closed periods are never touched. Nothing happens when they
@@ -118,6 +141,9 @@ async function syncCostEntry(tenantId: string, sourceType: string, sourceId: str
   }
   if (withInventory.length === 0) return;
 
+  const byAccount = await costByAccount(tenantId, sourceType, sourceId);
+  if (byAccount) return syncByAccount(tenantId, userId, reason, spec.journalSource, sourceId, inventory.id, withInventory, byAccount);
+
   const target = await sourceValueTotal(tenantId, sourceType, sourceId);
   const posted = round2(withInventory.reduce((s, w) => s + w.amount, 0));
   if (Math.abs(target - posted) < 0.005) return;
@@ -138,19 +164,61 @@ async function syncCostEntry(tenantId: string, sourceType: string, sourceId: str
   });
 }
 
+// The same for a document whose movements say which account and project their cost went to: one entry with a line for each.
+async function syncByAccount(
+  tenantId: string,
+  userId: string,
+  reason: string,
+  journalSource: "expense" | "sales_return" | "stock_adjustment",
+  sourceId: string,
+  inventoryId: string,
+  entries: { entry: typeof journalEntries.$inferSelect; lines: (typeof journalLines.$inferSelect)[] }[],
+  target: Map<string, number>
+) {
+  const posted = new Map<string, number>();
+  for (const l of entries.flatMap((e) => e.lines)) {
+    if (l.accountId === inventoryId) continue;
+    const key = `${l.accountId}|${l.projectId ?? ""}`;
+    posted.set(key, round2((posted.get(key) ?? 0) + Number(l.debitAmount) - Number(l.creditAmount)));
+  }
+  if ([...new Set([...posted.keys(), ...target.keys()])].every((k) => Math.abs((posted.get(k) ?? 0) - (target.get(k) ?? 0)) < 0.005)) return;
+
+  const template = entries[0];
+  for (const e of entries) await reverseJournalEntry(tenantId, e.entry.id, userId, `Re-costed: ${reason}`);
+  const side = (amount: number) => (amount > 0 ? { debitAmount: amount } : { creditAmount: -amount });
+  const description = template.lines[0]?.description ?? undefined;
+  const lines = [...target]
+    .filter(([, v]) => Math.abs(v) >= 0.005)
+    .map(([key, v]) => {
+      const [accountId, projectId] = key.split("|");
+      return { accountId, projectId: projectId || null, ...side(v), description };
+    });
+  if (lines.length === 0) return;
+  const total = round2([...target.values()].reduce((s, v) => s + v, 0));
+  await postJournalEntry({
+    tenantId,
+    entryDate: todayIso(),
+    sourceType: journalSource,
+    sourceId,
+    referenceNumber: template.entry.referenceNumber ?? undefined,
+    memo: `${template.entry.memo ?? "Stock cost"} (re-costed: ${reason})`,
+    createdBy: userId,
+    lines: [...lines, ...(Math.abs(total) >= 0.005 ? [{ accountId: inventoryId, ...side(-total), description }] : [])],
+  });
+}
+
 export type RecalcResult = { items: number; changes: number };
 
 /**
  * Puts the cost of every derived movement (sales, goods returned, write-offs) right for the history as it stands — replayed in
- * date order — and books the difference in the ledger. It is what keeps backdated documents, voids and edits to opening stock
+ * date order — and books the difference in the ledger, along with the correction of units sold before they were bought (shortfall.ts). It is what keeps backdated documents, voids and edits to opening stock
  * honest. Idempotent: running it again finds nothing to do, and after an interruption it simply carries on.
  */
 export async function recalculateItems(tenantId: string, itemIds: string[], opts: { userId: string; reason: string }): Promise<RecalcResult> {
   const plans: ItemPlan[] = [];
   for (const id of [...new Set(itemIds)]) plans.push(await planItem(tenantId, id));
   const changed = plans.filter((p) => p.changes.length > 0);
-  if (changed.length === 0) return { items: 0, changes: 0 };
-  await assertPeriodOpen(tenantId, todayIso());
+  if (changed.length > 0) await assertPeriodOpen(tenantId, todayIso());
 
   const sources = new Map<string, { sourceType: string; sourceId: string }>();
   for (const plan of changed) {
@@ -169,7 +237,13 @@ export async function recalculateItems(tenantId: string, itemIds: string[], opts
     });
   }
   for (const s of sources.values()) await syncCostEntry(tenantId, s.sourceType, s.sourceId, opts.userId, opts.reason);
-  return { items: changed.length, changes: changed.reduce((s, p) => s + p.changes.length, 0) };
+  const corrected = await syncShortfalls(tenantId, plans, { ...opts, describe: (pairs) => describeSources(tenantId, pairs) });
+  for (const [itemId, cost] of corrected) {
+    const plan = plans.find((p) => p.itemId === itemId) as ItemPlan;
+    await db.insert(auditLog).values({ tenantId, userId: opts.userId, action: "inventory_recosted", entityType: "item", entityId: itemId, afterValue: { value: plan.after.value, quantity: plan.after.quantity, reason: opts.reason, movementsRecosted: 1, costChange: cost } });
+  }
+  const touched = new Set([...changed.map((p) => p.itemId), ...corrected.keys()]);
+  return { items: touched.size, changes: changed.reduce((s, p) => s + p.changes.length, 0) + corrected.size };
 }
 
 /**

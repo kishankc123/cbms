@@ -12,23 +12,25 @@ import { splitByYear, yearViewOf } from "@/lib/fiscal-view";
 import { FiscalYearNote } from "@/components/fiscal-year-note";
 import { StockableTabs } from "../stockable-tabs";
 import { getTrackInventory } from "@/lib/inventory/stock";
-import { getOrCreatePurchasesAccount, getPurchaseCategories } from "@/lib/ledger/purchases-accounts";
+import { ensurePurchaseGroups, getPurchaseGroups } from "@/lib/ledger/cost-groups";
+import { lastGroupBySupplier } from "@/lib/ledger/purchase-group-rules";
+import { listWaitingPurchases } from "@/lib/purchases/pending-to-groups";
 import { getSupplierBalances } from "@/lib/ledger/supplier-balances";
 
 // "Stockable purchase" reuses the same on-account (Accounts Payable) bill
 // mechanics previously labeled "Credit purchase" — purchaseType stays
 // "credit" internally; only the user-facing name changed. With Track COGS on,
 // items purchased this way post to Inventory (an asset) since they're being
-// stocked; with it off, the lines are typed and post to the Purchases account.
+// stocked; with it off, the lines are typed and post to a purchase group
+// (the groups under Cost of Goods Sold).
 export default async function StockablePurchasePage() {
   const denied = await guardView("purchases");
   if (denied) return denied;
   const session = await requireTenantSession();
 
   const trackCogs = await getTrackInventory(session.tenantId);
-  if (!trackCogs) await getOrCreatePurchasesAccount(session.tenantId);
 
-  const [vendorList, billList, activeItems, cashBankAccounts, vatRate, vendorBalances, typedCategories] = await Promise.all([
+  const [vendorList, billList, activeItems, cashBankAccounts, vatRate, vendorBalances, groups, waiting] = await Promise.all([
     db.select().from(vendors).where(eq(vendors.tenantId, session.tenantId)).orderBy(asc(vendors.name)),
     db
       .select()
@@ -39,7 +41,9 @@ export default async function StockablePurchasePage() {
     getCashBankAccounts(session.tenantId),
     getCurrentTaxRate(session.tenantId, "vat"),
     getSupplierBalances(session.tenantId),
-    trackCogs ? Promise.resolve([]) : getPurchaseCategories(session.tenantId),
+    trackCogs ? getPurchaseGroups(session.tenantId) : ensurePurchaseGroups(session.tenantId),
+    // Waiting for item details is work to do whatever year is picked, so this lists them all.
+    listWaitingPurchases(session.tenantId),
   ]);
 
   // The list and its totals follow the fiscal year picked in the top bar.
@@ -55,14 +59,14 @@ export default async function StockablePurchasePage() {
         vendors={vendorList}
         bills={shown.rows}
         yearNote={<FiscalYearNote key="year" code={year?.code ?? null} hidden={shown.hidden} one="purchase" many="purchases" />}
-        // Waiting for item details is work to do whatever year is picked, so it counts them all.
-        waiting={billList.filter((b) => b.detailsPending && b.status !== "void").length}
+        waiting={waiting}
         paymentModes={paymentModes}
         // Only inventory-tracked items can be picked: a stock purchase receives stock, so an untracked item has nothing here to receive.
         items={activeItems.filter((i) => i.inventoryTracking)}
         trackCogs={trackCogs}
         suggestions={activeItems}
-        typedCategories={typedCategories}
+        groups={groups}
+        lastGroups={lastGroupBySupplier(billList)}
         cashBankAccounts={cashBankAccounts}
         vendorBalances={vendorBalances}
         vatRate={vatRate}

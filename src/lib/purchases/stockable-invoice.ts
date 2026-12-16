@@ -4,7 +4,7 @@ import { postJournalEntry, type PostLineInput } from "@/lib/ledger/post";
 import { findControlAccount } from "@/lib/ledger/control-accounts";
 import { getOrCreateSupplierPayableAccountId } from "@/lib/ledger/subledger-accounts";
 import { allocateProportional, assertInventoryDate, assertItemsUsable, getTrackInventory, moveStock, unwindStock } from "@/lib/inventory/stock";
-import { getOrCreatePurchasesAccount, getPurchaseCategories } from "@/lib/ledger/purchases-accounts";
+import { withPurchaseGroup } from "@/lib/ledger/cost-groups";
 import { recalculateAfter } from "@/lib/inventory/recalc";
 import { assertPeriodOpen } from "@/lib/compliance/period-lock";
 import { assertSettlementAccounts, assertSupplierOwned } from "@/lib/ledger/account-guards";
@@ -68,22 +68,15 @@ export async function computeInvoiceTotals(tenantId: string, lines: PurchaseLine
 }
 
 /**
- * Typed lines of a stockable purchase (Track COGS off): no item is named, and each is booked to the Purchases account or the sub-account it already
- * carries. Gives the lines ready to save.
+ * Typed lines of a stockable purchase (Track COGS off): no item is named, and each is booked to its purchase group at once. Gives the lines ready to save.
  */
 export async function typedPurchaseLines(tenantId: string, lines: PurchaseLineItem[]): Promise<PurchaseLineItem[]> {
   if (lines.some((l) => l.itemId)) throw new Error("The lines of this purchase are typed as text, not picked as stock items. Turn on Track COGS in Settings > General to link items.");
-  const root = await getOrCreatePurchasesAccount(tenantId);
-  const allowed = new Set((await getPurchaseCategories(tenantId)).map((c) => c.id));
-  return lines.map((l) => {
-    const categoryId = l.categoryId || root.id;
-    if (!allowed.has(categoryId)) throw new Error("Choose a valid purchase category");
-    return { ...l, itemId: null, categoryId };
-  });
+  return (await withPurchaseGroup(tenantId, lines)).map((l) => ({ ...l, itemId: null }));
 }
 
 /**
- * Where a stockable purchase's value goes: Inventory for item lines (the goods are being stocked, not consumed); for typed lines, the Purchases account
+ * Where a stockable purchase's value goes: Inventory for item lines (the goods are being stocked, not consumed); for typed lines, the group
  * of each. Without a VAT registration the VAT is part of the cost, not a claim.
  */
 export async function purchaseDebits(
@@ -152,7 +145,7 @@ export function inventoryValues(computed: { taxable: number; vat: number }[], su
 /** Writes one stockable purchase invoice: checks everything first, then the bill, its ledger entry, the stock and any payment. A failure part-way leaves nothing behind. */
 export async function createStockableInvoiceCore(ctx: { tenantId: string; userId: string }, input: PurchaseInvoiceInput): Promise<{ billNumber: string; billId: string }> {
   const { tenantId, userId } = ctx;
-  // With Track COGS off the lines are typed text: booked to Purchases, and no stock moves.
+  // With Track COGS off the lines are typed text: booked to their purchase group, and no stock moves.
   const typed = !(await getTrackInventory(tenantId));
 
   if (!input.invoiceDate) throw new Error("Invoice date is required");

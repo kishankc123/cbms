@@ -3,6 +3,10 @@
 import { useState, type ReactNode } from "react";
 import { BillsTable } from "./bills-table";
 import { StatusPill } from "@/components/ui/status-pill";
+import { Button } from "@/components/ui/button";
+import type { PurchaseGroups } from "@/lib/ledger/cost-groups";
+import type { WaitingPurchase } from "@/lib/purchases/pending-to-groups";
+import { WaitingPurchasesModal } from "./waiting-purchases-modal";
 import { PurchaseInvoiceForm } from "./purchase-invoice-form";
 import { EditPurchaseInvoiceModal } from "./edit-purchase-invoice-modal";
 import { ConfirmDialog } from "../sales/confirm-dialog";
@@ -10,7 +14,7 @@ import { AmountPurchaseGrid } from "./amount-purchase-grid";
 import { ImportItems } from "./import/import-items";
 
 type Vendor = { id: string; name: string };
-type Item = { id: string; name: string; purchasePrice: string; purchaseVatTreatment?: string };
+type Item = { id: string; name: string; purchasePrice: string; purchaseVatTreatment?: string; cogsAccountId?: string | null };
 type CashBankGroup = { id: string; code: string; name: string; children: { id: string; code: string; name: string }[] };
 type Bill = {
   id: string;
@@ -41,7 +45,8 @@ export function StockableTabs({
   items,
   trackCogs,
   suggestions,
-  typedCategories,
+  groups,
+  lastGroups,
   cashBankAccounts,
   vendorBalances,
   vatRate,
@@ -50,21 +55,24 @@ export function StockableTabs({
   bills: Bill[];
   /** Says which fiscal year the list shows. */
   yearNote?: ReactNode;
-  /** How many purchases, of any year, wait for their item details. */
-  waiting: number;
+  /** The purchases, of any year, recorded by amount and waiting for their item details. */
+  waiting: WaitingPurchase[];
   paymentModes: Record<string, string[]>;
   items: Item[];
-  /** Whether new lines are picked as stock items. Off: they are typed, and booked to Purchases. */
+  /** Whether new lines are picked as stock items. Off: they are typed, and booked to a purchase group. */
   trackCogs: boolean;
   suggestions: Item[];
-  /** With Track COGS off, the Purchases account and its sub-accounts. */
-  typedCategories: { id: string; code: string; name: string }[];
+  /** Where typed purchases are booked, and the group last used for each supplier. */
+  groups: PurchaseGroups;
+  lastGroups: Record<string, string>;
   cashBankAccounts: CashBankGroup[];
   vendorBalances: Record<string, number>;
   vatRate: number;
 }) {
   const [tab, setTab] = useState<TabId>("invoices");
   const [editingBillId, setEditingBillId] = useState<string | null>(null);
+  // With Track COGS off: the waiting bills being recorded as purchases, all of them or the one picked in the list.
+  const [recording, setRecording] = useState<WaitingPurchase[] | null>(null);
   const [dirty, setDirty] = useState(false);
   const [pendingTab, setPendingTab] = useState<TabId | null>(null);
 
@@ -98,11 +106,23 @@ export function StockableTabs({
         ))}
       </div>
 
-      {waiting > 0 && (
+      {!trackCogs && waiting.length > 0 && (
+        <div className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[13px]">
+          <StatusPill tone="pending">Not in purchases</StatusPill>
+          <span className="flex-1 text-ink">
+            {waiting.length === 1 ? "1 bill was" : `${waiting.length} bills were`} entered while Track COGS was on and never got item details, so {waiting.length === 1 ? "it is" : "they are"} not counted in your purchases or profit.
+          </span>
+          <Button variant="primary" className="shrink-0" onClick={() => setRecording(waiting)}>
+            Record as purchases
+          </Button>
+        </div>
+      )}
+
+      {trackCogs && waiting.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[13px]">
           <StatusPill tone="pending">Details pending</StatusPill>
           <span className="text-ink">
-            {waiting === 1 ? "1 purchase is" : `${waiting} purchases are`} waiting for item details. Stock and cost of goods sold do not change for them until the items are added.
+            {waiting.length === 1 ? "1 purchase is" : `${waiting.length} purchases are`} waiting for item details. Stock and cost of goods sold do not change for them until the items are added.
           </span>
           {tab !== "invoices" && (
             <button type="button" onClick={() => handleTabClick("invoices")} className="ml-auto text-accent hover:underline">
@@ -113,12 +133,14 @@ export function StockableTabs({
       )}
 
       {tab === "invoices" && yearNote}
-      {tab === "invoices" && <BillsTable vendors={vendors} bills={bills} paymentModes={paymentModes} onEdit={setEditingBillId} markStock={!trackCogs} />}
+      {tab === "invoices" && <BillsTable vendors={vendors} bills={bills} paymentModes={paymentModes} onEdit={setEditingBillId} onRecord={trackCogs ? undefined : (id) => setRecording(waiting.filter((w) => w.id === id))} markStock={!trackCogs} />}
       {tab === "single" && (
         <PurchaseInvoiceForm
           vendors={vendors}
           items={items}
           typed={!trackCogs}
+          groups={groups}
+          lastGroups={lastGroups}
           suggestions={suggestions}
           cashBankAccounts={cashBankAccounts}
           vatRate={vatRate}
@@ -127,7 +149,7 @@ export function StockableTabs({
         />
       )}
 
-      {tab === "multi" && <AmountPurchaseGrid vendors={vendors} categories={trackCogs ? [] : typedCategories} cashBankAccounts={cashBankAccounts} vendorBalances={vendorBalances} vatRate={vatRate} pending={trackCogs} onDirtyChange={setDirty} />}
+      {tab === "multi" && <AmountPurchaseGrid vendors={vendors} groups={groups} lastGroups={lastGroups} cashBankAccounts={cashBankAccounts} vendorBalances={vendorBalances} vatRate={vatRate} pending={trackCogs} onDirtyChange={setDirty} />}
 
       {tab === "import" && <ImportItems />}
 
@@ -139,11 +161,14 @@ export function StockableTabs({
         />
       )}
 
+      {recording && recording.length > 0 && <WaitingPurchasesModal waiting={recording} vendors={vendors} groups={groups} lastGroups={lastGroups} onClose={() => setRecording(null)} />}
+
       {editingBillId && (
         <EditPurchaseInvoiceModal
           billId={editingBillId}
           vendors={vendors}
           items={items}
+          groups={groups}
           suggestions={suggestions}
           cashBankAccounts={cashBankAccounts}
           vatRate={vatRate}

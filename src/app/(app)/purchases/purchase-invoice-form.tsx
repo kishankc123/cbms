@@ -21,16 +21,19 @@ import { InvoicePaymentModal } from "./invoice-payment-modal";
 
 import { DatePicker } from "@/components/calendar/date-picker";
 import { todayIso } from "@/lib/calendar";
+import { PurchaseGroupSelect } from "@/components/purchase-group-select";
+import { hasGroups, lineGroups, startingGroup } from "@/lib/ledger/purchase-group-rules";
+import type { PurchaseGroups } from "@/lib/ledger/cost-groups";
 import { AmountInput } from "@/components/ui/amount-input";
 import { LINE_TREATMENTS, isTreatment, lineVatRate, splitByTreatment, type LineTreatment } from "@/lib/purchases/vat-lines";
 type Vendor = { id: string; name: string };
-type Item = { id: string; name: string; purchasePrice: string; purchaseVatTreatment?: string };
+type Item = { id: string; name: string; purchasePrice: string; purchaseVatTreatment?: string; cogsAccountId?: string | null };
 type CashBankGroup = { id: string; code: string; name: string; children: { id: string; code: string; name: string }[] };
 type PaymentLine = { accountId: string; amount: number; modeId?: string | null };
 
 type LineRow = {
   itemId: string;
-  /** Typed lines only: the Purchases account (or sub-account) the line is booked to. Blank is Purchases itself. */
+  /** Typed lines only: the purchase group picked for the line. Blank, it follows the line above, or the supplier's last group. */
   categoryId?: string;
   description: string;
   rate: string;
@@ -101,10 +104,14 @@ const cellInputCls =
   "rounded border border-gray-300 bg-white px-1.5 py-1 text-sm text-center focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]";
 const calculatedCellCls = "rounded bg-gray-50 px-1.5 py-1 text-sm text-center text-gray-600";
 
+const NO_GROUPS: PurchaseGroups = { choices: [], all: [] };
+
 export function PurchaseInvoiceForm({
   vendors: vendorsProp,
   items: itemsProp,
   typed = false,
+  groups = NO_GROUPS,
+  lastGroups = {},
   suggestions = [],
   cashBankAccounts,
   vatRate,
@@ -117,6 +124,10 @@ export function PurchaseInvoiceForm({
   items: Item[];
   /** Lines are typed as text and not linked to stock items (Track COGS off, or a bill saved that way). */
   typed?: boolean;
+  /** Where typed lines are booked. With stock items, only used to show the group of each. */
+  groups?: PurchaseGroups;
+  /** The group last used for each supplier. */
+  lastGroups?: Record<string, string>;
   /** Product names offered while typing a line. */
   suggestions?: Item[];
   cashBankAccounts: CashBankGroup[];
@@ -216,7 +227,7 @@ export function PurchaseInvoiceForm({
   function typeDescription(i: number, text: string, match: Item | undefined) {
     setLines((prev) =>
       prev.map((l, idx) =>
-        idx !== i ? l : { ...l, description: text, ...(match && !l.rate ? { rate: match.purchasePrice, taxTreatment: isTreatment(match.purchaseVatTreatment) ? match.purchaseVatTreatment : l.taxTreatment } : {}) }
+        idx !== i ? l : { ...l, description: text, ...(match?.cogsAccountId && !l.categoryId && groups.choices.some((g) => g.id === match.cogsAccountId) ? { categoryId: match.cogsAccountId } : {}), ...(match && !l.rate ? { rate: match.purchasePrice, taxTreatment: isTreatment(match.purchaseVatTreatment) ? match.purchaseVatTreatment : l.taxTreatment } : {}) }
       )
     );
   }
@@ -228,6 +239,12 @@ export function PurchaseInvoiceForm({
   function handleDeleteLine(i: number) {
     setLines((prev) => (prev.length > 1 ? prev.filter((_, idx) => idx !== i) : prev));
   }
+
+  // Typed lines go to a purchase group. With stock items it is the item's own group, and only shown.
+  const showGroups = typed && (hasGroups(groups.choices) || lines.some((l) => l.categoryId && !groups.choices.some((g) => g.id === l.categoryId)));
+  const lineGroup = lineGroups(lines.map((l) => l.categoryId), startingGroup(groups.choices, lastGroups[vendorId]));
+  const itemGroup = (itemId: string) => groups.choices.find((g) => g.id === items.find((it) => it.id === itemId)?.cogsAccountId)?.name ?? "Cost of Goods Sold";
+  const showItemGroup = !typed && hasGroups(groups.choices);
 
   // A VAT bill can mix goods that carry VAT with zero-rated and exempt ones, so every line of one has its own choice.
   const showTreatment = billType === "vat";
@@ -271,6 +288,8 @@ export function PurchaseInvoiceForm({
       errors.items = "Add at least one line with a valid rate and quantity.";
       first.push({ message: errors.items, target: '[data-field="items"]' });
     }
+    const noGroup = showGroups ? lines.findIndex((l, i) => isLineComplete(l) && !lineGroup[i]) : -1;
+    if (noGroup >= 0) first.push({ message: `Line ${noGroup + 1}: choose the group this purchase belongs to.`, target: `[data-field="group-${noGroup}"]` });
     setFieldErrors(errors);
     if (first.length > 0) return report(first[0].message, first[0].target);
 
@@ -285,7 +304,7 @@ export function PurchaseInvoiceForm({
         billAvailable,
         vendorId,
         billType,
-        lines: lines.filter(isLineComplete).map((l) => ({
+        lines: lines.map((l, i) => ({ ...l, categoryId: typed ? lineGroup[i] : undefined })).filter(isLineComplete).map((l) => ({
           itemId: typed ? null : l.itemId || null,
           ...(typed && l.categoryId ? { categoryId: l.categoryId } : {}),
           ...(typed && l.projectId ? { projectId: l.projectId } : {}),
@@ -467,6 +486,7 @@ export function PurchaseInvoiceForm({
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Gross</th>
                 {showDiscount && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Discount</th>}
                 {showTreatment && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">VAT</th>}
+                {showGroups && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Group</th>}
                 {showLineProjects && <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Project</th>}
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">Amount</th>
                 <th className="px-1.5 py-1.5 font-semibold text-xs text-center whitespace-nowrap">VAT amount</th>
@@ -496,6 +516,7 @@ export function PurchaseInvoiceForm({
                         className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-[13.35rem]"
                       />
                       )}
+                      {showItemGroup && line.itemId && <p className="mt-0.5 text-xs text-ink-2">Cost when sold: {itemGroup(line.itemId)}</p>}
                     </td>
                     <td className="px-1 py-1 text-center">
                       <AmountInput bare
@@ -542,6 +563,11 @@ export function PurchaseInvoiceForm({
                             </option>
                           ))}
                         </select>
+                      </td>
+                    )}
+                    {showGroups && (
+                      <td className="px-1 py-1 text-center">
+                        <PurchaseGroupSelect value={lineGroup[i]} groups={groups} onChange={(v) => updateLine(i, "categoryId", v)} aria-label={`Line ${i + 1} group`} data-field={`group-${i}`} disabled={lockedRecon} className={`w-[150px] ${cellInputCls}`} />
                       </td>
                     )}
                     {showLineProjects && (

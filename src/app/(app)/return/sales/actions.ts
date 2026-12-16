@@ -99,13 +99,10 @@ export async function createSalesReturn(input: SalesReturnInput) {
     if (!tax) throw new Error("No Tax Payable account found — add one to the Chart of Accounts first");
     taxPayableId = tax.id;
   }
-  let cogsId: string | null = null;
   let inventoryId: string | null = null;
   if (validLines.some((l) => l.itemId)) {
-    const cogs = await findControlAccount(session.tenantId, ["5000"], "Cost of Goods Sold");
     const inventory = await findControlAccount(session.tenantId, ["1200"], "Inventory");
-    if (!cogs || !inventory) throw new Error("Cost of Goods Sold and Inventory accounts are needed to return stocked items");
-    cogsId = cogs.id;
+    if (!inventory) throw new Error("An Inventory account is needed to return stocked items");
     inventoryId = inventory.id;
   }
 
@@ -139,7 +136,7 @@ export async function createSalesReturn(input: SalesReturnInput) {
     // The goods come back into stock at their current average cost; that is what is taken back out of cost of goods sold.
     const restocked = await moveStock(
       session.tenantId,
-      { type: "sales_return", date: input.noteDate, sourceType: "sales_return", sourceId: note.id, userId: session.userId },
+      { type: "sales_return", date: input.noteDate, sourceType: "sales_return", sourceId: note.id, userId: session.userId, costProjectId: projectId },
       validLines.map((l) => ({ itemId: l.itemId, quantity: l.quantity })),
       { keepStock }
     );
@@ -162,7 +159,7 @@ export async function createSalesReturn(input: SalesReturnInput) {
       projectId,
     });
 
-    if (cost > 0 && cogsId && inventoryId) {
+    if (cost > 0 && inventoryId) {
       await postJournalEntry({
         tenantId: session.tenantId,
         entryDate: input.noteDate,
@@ -173,7 +170,7 @@ export async function createSalesReturn(input: SalesReturnInput) {
         createdBy: session.userId,
         lines: [
           { accountId: inventoryId, debitAmount: cost, description: `Stock returned on ${noteNumber}` },
-          { accountId: cogsId, creditAmount: cost, description: `Stock returned on ${noteNumber}` },
+          ...[...restocked.costs].filter(([, amount]) => amount > 0).map(([accountId, amount]) => ({ accountId, creditAmount: amount, description: `Stock returned on ${noteNumber}` })),
         ],
         projectId,
       });
