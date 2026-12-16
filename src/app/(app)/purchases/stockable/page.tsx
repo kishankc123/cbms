@@ -7,6 +7,9 @@ import { vendors, purchaseBills, items } from "@/db/schema";
 import { requireTenantSession } from "@/lib/session";
 import { PageHeader } from "@/components/ui/page-header";
 import { getCashBankAccounts } from "@/lib/ledger/cash-bank-accounts";
+import { getActiveFiscalYear } from "@/lib/fiscal";
+import { splitByYear, yearViewOf } from "@/lib/fiscal-view";
+import { FiscalYearNote } from "@/components/fiscal-year-note";
 import { StockableTabs } from "../stockable-tabs";
 import { getTrackInventory } from "@/lib/inventory/stock";
 import { getOrCreatePurchasesAccount, getPurchaseCategories } from "@/lib/ledger/purchases-accounts";
@@ -39,7 +42,10 @@ export default async function StockablePurchasePage() {
     trackCogs ? Promise.resolve([]) : getPurchaseCategories(session.tenantId),
   ]);
 
-  const paymentModes = await paymentModesByBill(session.tenantId, billList.map((b) => b.id));
+  // The list and its totals follow the fiscal year picked in the top bar.
+  const year = yearViewOf(await getActiveFiscalYear(session.tenantId));
+  const shown = splitByYear(billList, (b) => b.billDate, year);
+  const paymentModes = await paymentModesByBill(session.tenantId, shown.rows.map((b) => b.id));
 
   return (
     <div>
@@ -47,7 +53,10 @@ export default async function StockablePurchasePage() {
 
       <StockableTabs
         vendors={vendorList}
-        bills={billList}
+        bills={shown.rows}
+        yearNote={<FiscalYearNote key="year" code={year?.code ?? null} hidden={shown.hidden} one="purchase" many="purchases" />}
+        // Waiting for item details is work to do whatever year is picked, so it counts them all.
+        waiting={billList.filter((b) => b.detailsPending && b.status !== "void").length}
         paymentModes={paymentModes}
         // Only inventory-tracked items can be picked: a stock purchase receives stock, so an untracked item has nothing here to receive.
         items={activeItems.filter((i) => i.inventoryTracking)}

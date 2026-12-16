@@ -10,6 +10,9 @@ import { getCashBankAccounts } from "@/lib/ledger/cash-bank-accounts";
 import { getCogsSubGroups } from "@/lib/ledger/control-accounts";
 import { getSupplierBalances } from "@/lib/ledger/supplier-balances";
 import { getPurchaseCategories } from "@/lib/ledger/purchases-accounts";
+import { getActiveFiscalYear } from "@/lib/fiscal";
+import { splitByYear, yearViewOf } from "@/lib/fiscal-view";
+import { FiscalYearNote } from "@/components/fiscal-year-note";
 import { ConsumablePurchaseTabs } from "../consumable-purchase-tabs";
 
 // "Consumable purchase" was previously labeled "Cash purchase" — purchaseType stays "cash" internally; only the
@@ -33,7 +36,10 @@ export default async function ConsumablePurchasePage() {
     getPurchaseCategories(session.tenantId),
   ]);
 
-  const paymentModes = await paymentModesByBill(session.tenantId, billList.map((b) => b.id));
+  // The list and its totals follow the fiscal year picked in the top bar.
+  const year = yearViewOf(await getActiveFiscalYear(session.tenantId));
+  const shown = splitByYear(billList, (b) => b.billDate, year);
+  const paymentModes = await paymentModesByBill(session.tenantId, shown.rows.map((b) => b.id));
 
   return (
     <div>
@@ -41,7 +47,8 @@ export default async function ConsumablePurchasePage() {
 
       <ConsumablePurchaseTabs
         vendors={vendorList}
-        bills={billList}
+        bills={shown.rows}
+        yearNote={<FiscalYearNote key="year" code={year?.code ?? null} hidden={shown.hidden} one="purchase" many="purchases" />}
         paymentModes={paymentModes}
         categoryAccounts={categoryAccounts}
         editCategoryAccounts={[...categoryAccounts, ...purchaseCategories]}

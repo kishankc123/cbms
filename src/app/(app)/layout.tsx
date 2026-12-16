@@ -6,6 +6,7 @@ import { listActiveMemberships } from "@/lib/memberships";
 import { AppNav } from "./nav";
 import { OrgSwitcher } from "./org-switcher";
 import { FiscalYearSwitcher } from "./fiscal-year-switcher";
+import { FiscalYearsProvider } from "@/components/fiscal-years-provider";
 import { getActiveFiscalYear, listFiscalYears } from "@/lib/fiscal";
 import { AddNoticeBanner } from "@/components/add-notice-banner";
 import { listAddNotices } from "@/lib/org-members";
@@ -276,6 +277,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <CalendarProvider calendar={session.calendar}>
     <InventoryProvider openingDate={inventoryOpeningDate}>
+    <FiscalYearsProvider years={fiscalYearsList.map((y) => ({ startDate: y.startDate, endDate: y.endDate }))}>
     <AppShell
       initialCollapsed={sidebarCollapsed}
       brand={<Logo tone="dark" className="text-[var(--sidebar-text-active)]" />}
@@ -307,6 +309,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <AddNoticeBanner notices={notices} activeTenantId={session.tenantId} />
       {children}
     </AppShell>
+    </FiscalYearsProvider>
     </InventoryProvider>
     </CalendarProvider>
   );

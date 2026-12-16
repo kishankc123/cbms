@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { recordExpensePayment } from "./actions";
@@ -31,11 +32,13 @@ export function RecordExpensePaymentModal({
   const router = useRouter();
   const [payDate, setPayDate] = useState(todayIso());
   const [pending, setPending] = useState<{ accountId: string; amount: number; modeId?: string | null }[] | null>(null);
+  const confirmYear = useConfirmYear();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function confirm() {
     if (!pending) return;
+    if (!(await confirmYear(payDate))) return;
     setSaving(true);
     setError(null);
     try {

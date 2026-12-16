@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { cookies } from "next/headers";
-import { and, desc, eq, lte, gte } from "drizzle-orm";
+import { and, desc, eq, isNull, lte, gte, or } from "drizzle-orm";
 import { db } from "@/db";
 import { tenants, fiscalYears, journalEntries, type FiscalYearStatus } from "@/db/schema";
 import { bsFiscalYearOf, bsFiscalYearRange, yearRange, todayIso, presetRange } from "@/lib/calendar";
@@ -175,7 +175,15 @@ export async function createFiscalYear(tenantId: string, input: { startYear: num
     throw new Error(`Fiscal year ${fy.label} has already been added`);
   }
 
-  const [created] = await db.insert(fiscalYears).values({ tenantId, code: fy.label, startDate: fy.from, endDate: fy.to, status: "open" }).returning();
+  const created = await db.transaction(async (tx) => {
+    const [row] = await tx.insert(fiscalYears).values({ tenantId, code: fy.label, startDate: fy.from, endDate: fy.to, status: "open" }).returning();
+    // Entries posted before the year was added carry no year yet: they belong to this one.
+    await tx
+      .update(journalEntries)
+      .set({ fiscalYearId: row.id })
+      .where(and(eq(journalEntries.tenantId, tenantId), isNull(journalEntries.fiscalYearId), gte(journalEntries.entryDate, fy.from), lte(journalEntries.entryDate, fy.to)));
+    return row;
+  });
   const today = todayIso();
   if (created.startDate <= today && today <= created.endDate) await syncTenantFiscalYearCache(tenantId, created);
   return created;
@@ -191,7 +199,12 @@ export async function deleteFiscalYear(tenantId: string, fiscalYearId: string) {
   const fy = await getFiscalYearById(tenantId, fiscalYearId);
   if (!fy) throw new Error("Fiscal year not found");
 
-  const [entry] = await db.select({ id: journalEntries.id }).from(journalEntries).where(eq(journalEntries.fiscalYearId, fiscalYearId)).limit(1);
+  // By the entry's date as well as its year tag: an entry posted before the year was added may carry no tag.
+  const [entry] = await db
+    .select({ id: journalEntries.id })
+    .from(journalEntries)
+    .where(and(eq(journalEntries.tenantId, tenantId), or(eq(journalEntries.fiscalYearId, fiscalYearId), and(gte(journalEntries.entryDate, fy.startDate), lte(journalEntries.entryDate, fy.endDate)))))
+    .limit(1);
   if (entry) throw new Error(`Cannot delete fiscal year ${fy.code} — journal entries have already been posted against it`);
 
   await db.delete(fiscalYears).where(and(eq(fiscalYears.tenantId, tenantId), eq(fiscalYears.id, fiscalYearId)));

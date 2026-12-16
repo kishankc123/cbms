@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { BillsTable } from "./bills-table";
 import { StatusPill } from "@/components/ui/status-pill";
 import { PurchaseInvoiceForm } from "./purchase-invoice-form";
@@ -35,6 +35,8 @@ type TabId = (typeof TABS)[number]["id"];
 export function StockableTabs({
   vendors,
   bills,
+  yearNote,
+  waiting,
   paymentModes,
   items,
   trackCogs,
@@ -46,6 +48,10 @@ export function StockableTabs({
 }: {
   vendors: Vendor[];
   bills: Bill[];
+  /** Says which fiscal year the list shows. */
+  yearNote?: ReactNode;
+  /** How many purchases, of any year, wait for their item details. */
+  waiting: number;
   paymentModes: Record<string, string[]>;
   items: Item[];
   /** Whether new lines are picked as stock items. Off: they are typed, and booked to Purchases. */
@@ -58,7 +64,6 @@ export function StockableTabs({
   vatRate: number;
 }) {
   const [tab, setTab] = useState<TabId>("invoices");
-  const waiting = bills.filter((b) => b.detailsPending && b.status !== "void").length;
   const [editingBillId, setEditingBillId] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [pendingTab, setPendingTab] = useState<TabId | null>(null);
@@ -107,6 +112,7 @@ export function StockableTabs({
         </div>
       )}
 
+      {tab === "invoices" && yearNote}
       {tab === "invoices" && <BillsTable vendors={vendors} bills={bills} paymentModes={paymentModes} onEdit={setEditingBillId} markStock={!trackCogs} />}
       {tab === "single" && (
         <PurchaseInvoiceForm

@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -151,6 +152,7 @@ function PaymentForm({
   const taxItem = taxItems.find((t) => t.id === taxItemId) ?? null;
   const headings = splitHeadings(taxItem?.breakdown);
 
+  const confirmYear = useConfirmYear();
   const [saving, setSaving] = useState(false);
   // Problems are shown in a dialog that says why; closing it puts the cursor in the field that needs attention.
   const { report, dialog } = useProblem();
@@ -319,6 +321,7 @@ function PaymentForm({
     if (first.length > 0) return report(first[0].message, first[0].target);
 
     if (editing && !(await okToChange(ask, "payment", editing.id))) return;
+    if (!confirmDup && !lockedRecon && !(await confirmYear(paymentDate))) return;
     setSaving(true);
     try {
       const fields = {

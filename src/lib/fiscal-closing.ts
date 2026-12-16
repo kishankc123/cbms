@@ -1,8 +1,10 @@
 import { and, eq, lt } from "drizzle-orm";
 import { db } from "@/db";
-import { salesInvoices, purchaseBills, items, inventorySettings, fiscalYears } from "@/db/schema";
+import { salesInvoices, purchaseBills, items, inventorySettings, fiscalYears, tenants } from "@/db/schema";
 import { trialBalance, profitAndLoss, balanceSheet } from "@/lib/ledger/reports";
-import { getFiscalYearById, type FiscalYear } from "@/lib/fiscal";
+import { getFiscalYearById, listFiscalYears, type FiscalYear } from "@/lib/fiscal";
+import { closingBlockers } from "@/lib/fiscal-year-rules";
+import { todayIso } from "@/lib/calendar";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -10,6 +12,8 @@ export type ReadinessIssue = { label: string; count: number };
 
 export type YearEndReadiness = {
   fiscalYear: FiscalYear;
+  /** Why the year can't be closed yet whatever its books look like: it hasn't ended, or an earlier year is open. */
+  blockers: string[];
   issues: ReadinessIssue[];
   canClose: boolean;
   trialBalance: Awaited<ReturnType<typeof trialBalance>>;
@@ -30,7 +34,7 @@ export async function getYearEndReadiness(tenantId: string, fiscalYearId: string
   const periodStart = new Date(fiscalYear.startDate + "T00:00:00Z");
   const periodEnd = new Date(fiscalYear.endDate + "T00:00:00Z");
 
-  const [draftInvoices, draftBills, [invSettings], negativeItems, tb, pnl, bs] = await Promise.all([
+  const [draftInvoices, draftBills, [invSettings], negativeItems, tb, pnl, bs, years, [tenant]] = await Promise.all([
     db
       .select({ id: salesInvoices.id })
       .from(salesInvoices)
@@ -44,7 +48,10 @@ export async function getYearEndReadiness(tenantId: string, fiscalYearId: string
     trialBalance(tenantId, periodEnd),
     profitAndLoss(tenantId, periodStart, periodEnd),
     balanceSheet(tenantId, periodEnd),
+    listFiscalYears(tenantId),
+    db.select({ calendar: tenants.calendarSystem }).from(tenants).where(eq(tenants.id, tenantId)).limit(1),
   ]);
+  const blockers = closingBlockers(fiscalYear, years, todayIso(), tenant?.calendar === "BS" ? "BS" : "AD");
 
   const issues: ReadinessIssue[] = [];
   if (draftInvoices.length > 0) issues.push({ label: "Draft sales invoices not yet posted", count: draftInvoices.length });
@@ -53,7 +60,7 @@ export async function getYearEndReadiness(tenantId: string, fiscalYearId: string
   if (!bs.isBalanced) issues.push({ label: "Balance sheet does not balance (assets ≠ liabilities + equity)", count: 1 });
   if (!invSettings?.allowNegativeStock && negativeItems.length > 0) issues.push({ label: "Items with negative stock on hand", count: negativeItems.length });
 
-  return { fiscalYear, issues, canClose: issues.length === 0, trialBalance: tb, profitAndLoss: pnl, balanceSheet: bs };
+  return { fiscalYear, blockers, issues, canClose: blockers.length === 0 && issues.length === 0, trialBalance: tb, profitAndLoss: pnl, balanceSheet: bs };
 }
 
 export type OpeningBalanceCheck = { label: string; closingBalance: number; openingBalance: number; matched: boolean };

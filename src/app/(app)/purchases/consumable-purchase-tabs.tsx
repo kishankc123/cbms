@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { BillsTable } from "./bills-table";
 import { ConsumablePurchaseForm } from "./consumable-purchase-form";
 import { EditCashBillModal } from "./edit-cash-bill-modal";
@@ -31,6 +31,7 @@ type TabId = (typeof TABS)[number]["id"];
 export function ConsumablePurchaseTabs({
   vendors,
   bills,
+  yearNote,
   paymentModes,
   categoryAccounts,
   editCategoryAccounts,
@@ -40,6 +41,8 @@ export function ConsumablePurchaseTabs({
 }: {
   vendors: Vendor[];
   bills: Bill[];
+  /** Says which fiscal year the list shows. */
+  yearNote?: ReactNode;
   paymentModes: Record<string, string[]>;
   categoryAccounts: Account[];
   /** For editing: also the Purchases accounts, which bills recorded by amount earlier are booked to. */
@@ -83,6 +86,7 @@ export function ConsumablePurchaseTabs({
         ))}
       </div>
 
+      {tab === "invoices" && yearNote}
       {tab === "invoices" && <BillsTable vendors={vendors} bills={bills} paymentModes={paymentModes} onEdit={setEditingBillId} />}
       {tab === "import" && <ImportPurchases />}
       {tab === "add" && (

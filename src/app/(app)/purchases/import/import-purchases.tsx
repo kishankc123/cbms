@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useMemo, useState } from "react";
 import { useProblem } from "@/components/problem-dialog";
 import { useProjectChoices } from "@/components/project-select";
@@ -44,6 +45,7 @@ export function ImportPurchases() {
   const [overrides, setOverrides] = useState<PurchaseOverrides>({});
   const [includeDuplicates, setIncludeDuplicates] = useState(false);
   const [checkResult, setCheckResult] = useState<PurchaseCheckResult | null>(null);
+  const confirmYear = useConfirmYear();
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [result, setResult] = useState<DoneResult | null>(null);
@@ -142,6 +144,7 @@ export function ImportPurchases() {
   async function doImport() {
     if (!file || !effective) return;
     setCheckResult(null);
+    if (!(await confirmYear(effective.filter((r) => r.status === "ready" || (includeDuplicates && r.status === "duplicate")).flatMap((r) => r.dateIso ?? [])))) return;
     setBusy(true);
     try {
       const input = runInput();

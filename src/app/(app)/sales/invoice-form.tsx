@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useWithAdded } from "@/components/quick-add/use-with-added";
@@ -101,6 +102,7 @@ export function InvoiceForm({
   }
   const [addCount, setAddCount] = useState("1");
   const [paymentRow, setPaymentRow] = useState<number | null>(null);
+  const confirmYear = useConfirmYear();
   const [saving, setSaving] = useState(false);
   // Shown after every save, so it is clear the invoices went in.
   const [savedInfo, setSavedInfo] = useState<{ count: number; total: number; paid: number } | null>(null);
@@ -193,6 +195,7 @@ export function InvoiceForm({
     const validRows = rows.filter(isRowComplete);
     if (validRows.length === 0) return report("Add at least one invoice row before saving.", "#mi-date0");
 
+    if (!(await confirmYear(validRows.map((r) => r.invoiceDate)))) return;
     setSaving(true);
     try {
       await recordSalesBatch({

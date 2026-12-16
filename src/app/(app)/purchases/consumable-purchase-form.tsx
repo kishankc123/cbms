@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -135,6 +136,7 @@ export function ConsumablePurchaseForm({
   );
   const [payments, setPayments] = useState<PaymentLine[]>(initial?.payments ?? []);
   const [showPayment, setShowPayment] = useState(false);
+  const confirmYear = useConfirmYear();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<{ number: string; date: string; supplier: string; total: number; paid: number; payment: { accountId: string; modeId: string | null } | null } | null>(null);
   // How the last bill was paid: offered again the next time Record Pay is opened, for a run of bills paid the same way.
@@ -211,6 +213,7 @@ export function ConsumablePurchaseForm({
       const warnings = items.length > 0 ? await checkProjectBudget({ items: items.map(({ key: _k, ...rest }) => (void _k, rest)), excludeSourceId: initial?.billId ?? null }).catch(() => []) : [];
       if (warnings.length > 0 && !(await ask(`${warnings.join(" ")} Save anyway?`, { confirmLabel: "Save anyway" }))) return;
     }
+    if (!lockedRecon && !(await confirmYear(billDate))) return;
     setSaving(true);
     try {
       const payload = {

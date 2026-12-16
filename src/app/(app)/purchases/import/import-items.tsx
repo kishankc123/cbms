@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileSpreadsheet } from "lucide-react";
@@ -35,6 +36,7 @@ export function ImportItems() {
   const [file, setFile] = useState<{ name: string; base64: string } | null>(null);
   const [settings, setSettings] = useState<ItemImportSettings>({ defaultBillType: "no_bill", defaultAccountId: null, createSuppliers: true });
   const [review, setReview] = useState<ItemImportReview | null>(null);
+  const confirmYear = useConfirmYear();
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [result, setResult] = useState<{ created: number; failed: { invoiceNumber: string; error: string }[] } | null>(null);
@@ -90,6 +92,7 @@ export function ImportItems() {
     if (!file || !review) return;
     const keys = review.bills.filter((b) => b.status === "ready").map((b) => b.key);
     if (keys.length === 0) return;
+    if (!(await confirmYear(review.bills.filter((b) => b.status === "ready").flatMap((b) => b.date ?? [])))) return;
     setBusy(true);
     setResult(null);
     let created = 0;
