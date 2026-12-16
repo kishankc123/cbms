@@ -4,6 +4,8 @@ import { PaymentModeSelect } from "@/components/payment-mode-select";
 import { useMemo, useState } from "react";
 import { StatusPill } from "@/components/ui/status-pill";
 import { IMPORT_FIELDS } from "@/lib/sales/import/fields";
+import { fieldsFor } from "@/lib/projects/import-project";
+import { useProjectChoices } from "@/components/project-select";
 import type { GroupDecision, ImportSettings, Overrides, ReviewResult, ReviewRow } from "@/lib/sales/import/types";
 import type { ImportSetup } from "./actions";
 import type { File } from "./import-sales";
@@ -285,6 +287,7 @@ function Groups({ review, decisions, onDecisions, setup }: Props & { review: Rev
 // ------------------------------------------------------------ every row
 
 function Rows({ rows, skipRows, onSkipRows, decisions, overrides, onOverrides }: Props & { review: ReviewResult }) {
+  const projectsOn = Boolean(useProjectChoices()?.length);
   const [editing, setEditing] = useState<number | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
@@ -401,7 +404,8 @@ function Rows({ rows, skipRows, onSkipRows, decisions, overrides, onOverrides }:
       {editing !== null && all.find((x) => x.rowNumber === editing) && (
         <RowEditor
           key={editing}
-          fields={IMPORT_FIELDS}
+          // Project shows when there is one to choose, or the row has one to correct.
+          fields={fieldsFor(IMPORT_FIELDS, projectsOn || Boolean(all.find((x) => x.rowNumber === editing)!.raw.project))}
           row={all.find((x) => x.rowNumber === editing)!}
           edited={Boolean(overrides[editing])}
           onClose={() => setEditing(null)}

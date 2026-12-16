@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useWithAdded } from "@/components/quick-add/use-with-added";
@@ -47,6 +48,7 @@ export function AmountPurchaseGrid({ vendors: vendorsProp, categories, cashBankA
   const blank = (): Row => ({ billDate: todayIso(), vendorId: "", billNumber: "", billType: "no_bill", categoryId: defaultCategory, description: "", amount: "", nonTaxable: "", payments: [] });
   const [rows, setRows] = useState<Row[]>(() => Array.from({ length: MIN_ROWS }, blank));
   const [paying, setPaying] = useState<number | null>(null);
+  const confirmYear = useConfirmYear();
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -86,6 +88,7 @@ export function AmountPurchaseGrid({ vendors: vendorsProp, categories, cashBankA
       if (f.paid - f.total > 0.004) return report(`Row ${i + 1}: the payment (${money(f.paid)}) can't be more than the bill total (${money(f.total)}).`, null);
       if (f.total - f.paid > 0.004 && !r.vendorId) return report(`Row ${i + 1}: choose a supplier. The unpaid ${money(f.total - f.paid)} is owed to them.`, null);
     }
+    if (!(await confirmYear(filled.map(({ r }) => r.billDate)))) return;
     setSaving(true);
     try {
       const payload: AmountPurchaseRow[] = filled.map(({ r }) => ({ billDate: r.billDate, vendorId: r.vendorId, billNumber: r.billNumber.trim(), billType: r.billType, categoryId: r.categoryId, description: r.description.trim(), amount: r.billType === "vat" ? parseFloat(r.amount) || 0 : parseFloat(r.nonTaxable) || 0, nonTaxable: r.billType === "vat" ? parseFloat(r.nonTaxable) || 0 : 0, discount: 0, payments: r.payments }));

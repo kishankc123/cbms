@@ -14,12 +14,12 @@ type Option = { id: string; label: string; kind: "Cash" | "Bank" };
 const fmt = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const selCls = "rounded border border-gray-300 px-2 py-1.5 text-sm";
 
-export function TransfersTable({ initialRows, options }: { initialRows: Row[]; options: Option[] }) {
+export function TransfersTable({ initialRows, options, initialFrom, initialTo }: { initialRows: Row[]; options: Option[]; /** The picked fiscal year, blank for all years. */ initialFrom: string; initialTo: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
   const [search, setSearch] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [from, setFrom] = useState(initialFrom);
+  const [to, setTo] = useState(initialTo);
   const [fromAccountId, setFromAccountId] = useState("");
   const [toAccountId, setToAccountId] = useState("");
   const [minAmount, setMinAmount] = useState("");
@@ -41,7 +41,7 @@ export function TransfersTable({ initialRows, options }: { initialRows: Row[]; o
   }, [search, from, to, fromAccountId, toAccountId, minAmount, maxAmount]);
 
   function clear() {
-    setSearch(""); setFrom(""); setTo(""); setFromAccountId(""); setToAccountId(""); setMinAmount(""); setMaxAmount("");
+    setSearch(""); setFrom(initialFrom); setTo(initialTo); setFromAccountId(""); setToAccountId(""); setMinAmount(""); setMaxAmount("");
   }
 
   const accountOptions = options.map((o) => (

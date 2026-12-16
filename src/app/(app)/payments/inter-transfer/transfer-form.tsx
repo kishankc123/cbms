@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -46,6 +47,7 @@ export function TransferForm({ options, initial }: { options: Option[]; initial?
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<{ balanceWarning: string | null } | null>(null);
+  const confirmYear = useConfirmYear();
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState<{ id: string; transferNumber: string } | null>(null);
   const submitting = useRef(false);
@@ -63,6 +65,7 @@ export function TransferForm({ options, initial }: { options: Option[]; initial?
     setErrors(e);
     setServerError(null);
     if (Object.keys(e).length > 0) return;
+    if (!(await confirmYear(transferDate))) return;
 
     let balanceWarning: string | null = null;
     try {

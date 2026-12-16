@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { PurchaseReturnForm } from "./return-form";
 import { PurchaseReturnsTable } from "./returns-table";
 import { ConfirmDialog } from "../../sales/confirm-dialog";
@@ -23,6 +23,7 @@ export function PurchaseReturnTabs({
   suggestions,
   vatRate,
   noteList,
+  yearNote,
   initialTab,
 }: {
   vendors: Vendor[];
@@ -32,6 +33,8 @@ export function PurchaseReturnTabs({
   suggestions: Item[];
   vatRate: number;
   noteList: Note[];
+  /** Says which fiscal year the list shows. */
+  yearNote?: ReactNode;
   initialTab: TabId;
 }) {
   const [tab, setTab] = useState<TabId>(initialTab);
@@ -60,6 +63,7 @@ export function PurchaseReturnTabs({
         ))}
       </div>
 
+      {tab === "notes" && yearNote}
       {tab === "notes" && <PurchaseReturnsTable noteList={noteList} vendorById={vendorById} />}
       {tab === "new" && <PurchaseReturnForm vendors={vendors} items={items} trackCogs={trackCogs} hasOldStock={hasOldStock} suggestions={suggestions} vatRate={vatRate} onDirtyChange={setDirty} />}
 

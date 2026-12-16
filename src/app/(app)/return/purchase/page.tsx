@@ -5,6 +5,9 @@ import { getCurrentTaxRate } from "@/lib/compliance/tax-rates";
 import { vendors, items, purchaseReturns } from "@/db/schema";
 import { requireTenantSession } from "@/lib/session";
 import { PageHeader } from "@/components/ui/page-header";
+import { getActiveFiscalYear } from "@/lib/fiscal";
+import { splitByYear, yearViewOf } from "@/lib/fiscal-view";
+import { FiscalYearNote } from "@/components/fiscal-year-note";
 import { PurchaseReturnTabs } from "./purchase-return-tabs";
 import { getTrackInventory, hasStockRecords } from "@/lib/inventory/stock";
 
@@ -25,10 +28,14 @@ export default async function PurchaseReturnPage({ searchParams }: { searchParam
     // Offered as descriptions while typing a line with Track COGS off.
     db.select().from(items).where(and(eq(items.tenantId, session.tenantId), eq(items.isActive, true))).orderBy(asc(items.name)),
   ]);
+  // The list and its totals follow the fiscal year picked in the top bar.
+  const year = yearViewOf(await getActiveFiscalYear(session.tenantId));
+  const shown = splitByYear(noteList, (n) => n.noteDate, year);
+
   return (
     <div>
       <PageHeader title="Purchase return" description="Credit notes for goods sent back to suppliers." />
-      <PurchaseReturnTabs vendors={vendorList} items={itemList} trackCogs={trackCogs} hasOldStock={hasOldStock} suggestions={products} vatRate={vatRate} noteList={noteList} initialTab={view === "new" ? "new" : "notes"} />
+      <PurchaseReturnTabs vendors={vendorList} items={itemList} trackCogs={trackCogs} hasOldStock={hasOldStock} suggestions={products} vatRate={vatRate} noteList={shown.rows} yearNote={<FiscalYearNote key="year" code={year?.code ?? null} hidden={shown.hidden} one="credit note" many="credit notes" />} initialTab={view === "new" ? "new" : "notes"} />
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { can, requireTenantSession } from "@/lib/session";
 import { isOrgAdmin } from "@/lib/roles";
 import type { ExpenseInput } from "@/lib/expenses/expense-records";
-import { CashReconError, cashWorkspace, explainExcess, explainWithExpense, getCashLock, reconEntries, type ReconEntry, reopenCashBackTo, signOffCash, type CashLockInfo, type CashWorkspace, type SignOffInput } from "@/lib/ledger/cash-reconcile";
+import { CashReconError, cashWorkspace, explainExcess, explainWithExpense, getCashLock, reconEntries, type ReconEntry, reopenCashBackTo, signOffCash, undoReopenedAdjustment, type CashLockInfo, type CashWorkspace, type SignOffInput } from "@/lib/ledger/cash-reconcile";
 
 // Reconciling a cash account. Whoever can reconcile the bank can reconcile cash. Every action checks first; the work is in lib/ledger/cash-reconcile.ts.
 
@@ -67,6 +67,16 @@ export async function reopenCashReconciliationAction(input: { reconId: string; b
   revalidatePath("/purchases");
   revalidatePath("/sales");
   revalidatePath("/payments");
+  return r;
+}
+
+/** Undoes the short or excess still in the books of a reconciliation that was reopened. Owner or admin only, like reopening. */
+export async function undoReopenedAdjustmentAction(input: { reconId: string; bankAccountId: string }) {
+  const session = await guard("edit");
+  if (!isOrgAdmin(session.role)) throw new Error("Only an admin can undo a cash short or excess");
+  const r = await run(() => undoReopenedAdjustment(session.tenantId, session.userId, input.reconId));
+  refresh(input.bankAccountId);
+  revalidatePath("/journal");
   return r;
 }
 

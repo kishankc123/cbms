@@ -1,7 +1,9 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useMemo, useState } from "react";
 import { useProblem } from "@/components/problem-dialog";
+import { useProjectChoices } from "@/components/project-select";
 import type { CheckResult, GroupDecision, ImportSettings, Overrides, ReviewResult, RunResult } from "@/lib/sales/import/types";
 import { checkImport, downloadTemplate, getImportSetup, reviewFile, runImport, undoImport, type ImportSetup } from "./actions";
 import { CheckDialog } from "./check-dialog";
@@ -29,6 +31,8 @@ function readBase64(file: Blob): Promise<string> {
 // Import Sales: Upload -> Review -> Done. The file stays in the browser and is sent with each step; the server re-reads and
 // re-checks it every time, so what is shown is always what would be posted.
 export function ImportSales() {
+  // The Project column is described only when there is a project to choose, as the forms do.
+  const projectsOn = Boolean(useProjectChoices()?.length);
   const { reportError, dialog } = useProblem();
   const [setup, setSetup] = useState<ImportSetup | null>(null);
   const [step, setStep] = useState<Step>("upload");
@@ -40,6 +44,7 @@ export function ImportSales() {
   const [overrides, setOverrides] = useState<Overrides>({});
   const [checkResult, setCheckResult] = useState<CheckResult | null>(null);
   const [includeDuplicates, setIncludeDuplicates] = useState(false);
+  const confirmYear = useConfirmYear();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Extract<RunResult, { ok: true }> | null>(null);
 
@@ -139,6 +144,7 @@ export function ImportSales() {
   async function doImport() {
     if (!file || !effective) return;
     setCheckResult(null);
+    if (!(await confirmYear(effective.filter((r) => r.status === "ready" || (includeDuplicates && r.status === "duplicate")).flatMap((r) => r.dateIso ?? [])))) return;
     setBusy(true);
     try {
       const r = await runImport({ fileName: file.name, base64: file.base64, settings, decisions, skipRows, includeDuplicates, overrides });
@@ -183,7 +189,7 @@ export function ImportSales() {
         <>
           <UploadStep
             busy={busy}
-            guide={salesColumnGuide()}
+            guide={salesColumnGuide(projectsOn)}
             onFile={onFile}
             onTemplate={downloadTemplate}
             rowNoun="invoice"

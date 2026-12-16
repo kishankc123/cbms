@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createManualJournalEntry } from "./actions";
@@ -28,6 +29,7 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
   const [entryDate, setEntryDate] = useState(todayIso());
   const [description, setDescription] = useState("");
   const [rows, setRows] = useState([{ ...EMPTY_ROW }, { ...EMPTY_ROW }]);
+  const confirmYear = useConfirmYear();
   const [busy, setBusy] = useState(false);
   const ask = useConfirm();
   // The Project column appears only when the organization uses projects. A line can carry one only if it is an income or expense line.
@@ -58,6 +60,7 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
       : [];
     const warnings = costs.length > 0 ? await checkProjectBudget({ items: costs }).catch(() => []) : [];
     if (warnings.length > 0 && !(await ask(`${warnings.join(" ")} Post anyway?`, { confirmLabel: "Post anyway" }))) return;
+    if (!(await confirmYear(entryDate))) return;
     setBusy(true);
     try {
       const result = await createManualJournalEntry({

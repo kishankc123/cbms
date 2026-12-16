@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -136,6 +137,7 @@ function ExpenseForm({
   const [tdsTouched, setTdsTouched] = useState(Boolean(initial));
   const [payments, setPayments] = useState<PaymentLine[]>(initial?.payments ?? []);
   const [showPayment, setShowPayment] = useState(false);
+  const confirmYear = useConfirmYear();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<Saved | null>(null);
   // What the typed description meant last time. Only for a new expense; it is shown, never filled in without a click.
@@ -265,6 +267,7 @@ function ExpenseForm({
       const warnings = items.length > 0 ? await checkProjectBudget({ items, excludeSourceId: initial?.expenseId ?? null }).catch(() => []) : [];
       if (warnings.length > 0 && !(await ask(`${warnings.join(" ")} Save anyway?`, { confirmLabel: "Save anyway" }))) return;
     }
+    if (!locked && !(await confirmYear(expenseDate))) return;
     setSaving(true);
     try {
       const payload: ExpenseInput = {

@@ -6,6 +6,9 @@ import { requireTenantSession, can } from "@/lib/session";
 import { getExpenseCategoryAccounts } from "@/lib/ledger/expense-accounts";
 import { getCashBankAccounts } from "@/lib/ledger/cash-bank-accounts";
 import { getExpenseTaxDefaults } from "./actions";
+import { getActiveFiscalYear } from "@/lib/fiscal";
+import { splitByYear, yearViewOf } from "@/lib/fiscal-view";
+import { FiscalYearNote } from "@/components/fiscal-year-note";
 import { ExpensesWorkspace } from "./expenses-workspace";
 import { paymentModesByExpense } from "@/lib/expenses/payment-modes";
 
@@ -58,10 +61,13 @@ export default async function ExpensesPage() {
     }
   }
 
-  const paymentModes = await paymentModesByExpense(session.tenantId, expenseRows.map((e) => e.id));
+  // The list and its totals follow the fiscal year picked in the top bar.
+  const year = yearViewOf(await getActiveFiscalYear(session.tenantId));
+  const shown = splitByYear(expenseRows, (e) => e.expenseDate, year);
+  const paymentModes = await paymentModesByExpense(session.tenantId, shown.rows.map((e) => e.id));
   const vendorNameById = Object.fromEntries(vendorList.map((v) => [v.id, v.name]));
 
-  const rows = expenseRows.map((e) => ({
+  const rows = shown.rows.map((e) => ({
     id: e.id,
     expenseNumber: e.expenseNumber,
     expenseDate: e.expenseDate,
@@ -84,6 +90,7 @@ export default async function ExpensesPage() {
       canImport={can(session, "expenses", "create")}
       canCreate={can(session, "expenses", "create")}
       expenses={rows}
+      yearNote={<FiscalYearNote key="year" code={year?.code ?? null} hidden={shown.hidden} one="expense" many="expenses" />}
       paymentModes={paymentModes}
       vendors={vendorList}
       categoryAccounts={categoryAccounts}

@@ -1,9 +1,10 @@
 import type { ColumnMapping, FieldDef } from "@/lib/import-columns";
 import { payFields, type PayKey } from "@/lib/import-payments";
+import { PROJECT_FIELD } from "@/lib/projects/import-project";
 
 // The columns Import Purchases understands (one row = one consumable bill).
 
-export type PurchaseFieldKey = "date" | "amount" | "supplier" | "category" | "billNumber" | "description" | "billType" | "vat" | PayKey;
+export type PurchaseFieldKey = "date" | "amount" | "supplier" | "category" | "billNumber" | "description" | "billType" | "vat" | "project" | PayKey;
 
 export const PURCHASE_FIELDS: FieldDef<PurchaseFieldKey>[] = [
   { key: "date", label: "Date", required: true, help: "dd/mm/yyyy, in AD or BS." },
@@ -14,6 +15,7 @@ export const PURCHASE_FIELDS: FieldDef<PurchaseFieldKey>[] = [
   { key: "description", label: "Description", required: false, help: "What was bought." },
   { key: "billType", label: "Bill type", required: false, help: "VAT, PAN, estimate, challan or no bill." },
   { key: "vat", label: "VAT treatment", required: false, help: "For a VAT bill: taxable, zero-rated or exempt, for the whole row. Blank is taxable." },
+  PROJECT_FIELD,
   ...payFields("Paid from", "How much has been paid.", "The cash or bank account name."),
 ];
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useState } from "react";
 import { useOpeningDateGuard } from "@/components/inventory/opening-date";
 import { useRouter } from "next/navigation";
@@ -104,6 +105,7 @@ export function PurchaseReturnForm({
   const typed = !trackCogs && !oldStock;
   const projectChoices = useProjectChoices();
   const showLineProjects = typed && Boolean(projectChoices && projectChoices.length > 0);
+  const confirmYear = useConfirmYear();
   const [saving, setSaving] = useState(false);
   // Problems are shown in a dialog that says why; closing it puts the cursor in the field that needs attention.
   const { report, reportError, dialog } = useProblem();
@@ -181,6 +183,7 @@ export function PurchaseReturnForm({
       if (errors[key]) return report(errors[key]!, target);
     }
 
+    if (!(await confirmYear(noteDate))) return;
     setSaving(true);
     try {
       await createPurchaseReturn({

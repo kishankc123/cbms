@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useMemo, useState } from "react";
 import { useOpeningDateGuard } from "@/components/inventory/opening-date";
 import { useRouter } from "next/navigation";
@@ -158,6 +159,7 @@ export function SingleInvoiceForm({
   const showLineProjects = Boolean(projectChoices && projectChoices.length > 0);
   const [payments, setPayments] = useState<PaymentLine[]>(initial?.payments ?? []);
   const [showPayment, setShowPayment] = useState(false);
+  const confirmYear = useConfirmYear();
   const [saving, setSaving] = useState(false);
   // Problems are shown in a dialog that says why; closing it puts the cursor in the field that needs attention.
   const { report, reportError, dialog } = useProblem();
@@ -280,6 +282,7 @@ export function SingleInvoiceForm({
       if (errors[key]) return report(errors[key]!, target);
     }
 
+    if (!lockedRecon && !(await confirmYear(invoiceDate))) return;
     setSaving(true);
     try {
       const payload = {

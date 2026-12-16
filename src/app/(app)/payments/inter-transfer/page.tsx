@@ -3,13 +3,17 @@ import Link from "next/link";
 import { requireTenantSession } from "@/lib/session";
 import { listInterTransfers, getTransferFormOptions } from "./actions";
 import { TransfersTable } from "./transfers-table";
+import { getActiveFiscalYear } from "@/lib/fiscal";
+import { yearViewOf } from "@/lib/fiscal-view";
 import { PageHeader } from "@/components/ui/page-header";
 
 export default async function InterTransferPage() {
   const denied = await guardView("payments");
   if (denied) return denied;
-  await requireTenantSession();
-  const [rows, options] = await Promise.all([listInterTransfers({}), getTransferFormOptions()]);
+  const session = await requireTenantSession();
+  // The list opens on the fiscal year picked in the top bar.
+  const year = yearViewOf(await getActiveFiscalYear(session.tenantId));
+  const [rows, options] = await Promise.all([listInterTransfers({ from: year?.from, to: year?.to }), getTransferFormOptions()]);
 
   return (
     <div className="space-y-6">
@@ -19,7 +23,7 @@ export default async function InterTransferPage() {
           + New Transfer
         </Link>
       </div>
-      <TransfersTable initialRows={rows} options={options} />
+      <TransfersTable key={year?.from ?? "all"} initialRows={rows} options={options} initialFrom={year?.from ?? ""} initialTo={year?.to ?? ""} />
     </div>
   );
 }

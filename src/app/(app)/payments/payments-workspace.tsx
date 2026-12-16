@@ -56,6 +56,7 @@ export function PaymentsWorkspace({
   initialSummary,
   initialFrom,
   initialTo,
+  openOnRange = false,
   fixedDirection,
   fiscal = null,
   title,
@@ -66,6 +67,8 @@ export function PaymentsWorkspace({
   initialSummary: Summary;
   initialFrom: string;
   initialTo: string;
+  /** The list opens on initialFrom to initialTo as a custom range (a fiscal year other than today's), not on the current month. */
+  openOnRange?: boolean;
   fixedDirection?: "money_in" | "money_out";
   /** The organization's configured fiscal year (real AD boundaries). */
   fiscal?: DateRange | null;
@@ -74,7 +77,8 @@ export function PaymentsWorkspace({
 }) {
   const calendar = useCalendar();
   const router = useRouter();
-  const [datePreset, setDatePreset] = useState("this_month");
+  const startPreset = openOnRange ? "custom" : "this_month";
+  const [datePreset, setDatePreset] = useState(startPreset);
   const [from, setFrom] = useState(initialFrom);
   const [to, setTo] = useState(initialTo);
   const [direction, setDirection] = useState<"all" | "money_in" | "money_out">(fixedDirection ?? "all");
@@ -142,7 +146,9 @@ export function PaymentsWorkspace({
   }, [filters]);
 
   function handleClearFilters() {
-    setDatePreset("this_month");
+    setDatePreset(startPreset);
+    setFrom(initialFrom);
+    setTo(initialTo);
     setDirection(fixedDirection ?? "all");
     setPaymentType("all");
     setAccountId("");
@@ -170,7 +176,7 @@ export function PaymentsWorkspace({
     router.refresh();
   }
 
-  const filtering = datePreset !== "this_month" || (!fixedDirection && direction !== "all") || paymentType !== "all" || accountId !== "" || partyType !== "all" || status !== "all" || search !== "";
+  const filtering = datePreset !== startPreset || (datePreset === "custom" && (from !== initialFrom || to !== initialTo)) || (!fixedDirection && direction !== "all") || paymentType !== "all" || accountId !== "" || partyType !== "all" || status !== "all" || search !== "";
 
   return (
     <div className="space-y-4">

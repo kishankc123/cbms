@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useState } from "react";
 import { useOpeningDateGuard } from "@/components/inventory/opening-date";
 import { useRouter } from "next/navigation";
@@ -160,6 +161,7 @@ export function PurchaseInvoiceForm({
   // Adding items to a purchase recorded by amount: the person can say the recorded amount was wrong and the items' total should stand.
   const [acceptDifferent, setAcceptDifferent] = useState(false);
   const [showPayment, setShowPayment] = useState(false);
+  const confirmYear = useConfirmYear();
   const [saving, setSaving] = useState(false);
   // Problems are shown in a dialog that says why; closing it puts the cursor in the field that needs attention.
   const { report, dialog } = useProblem();
@@ -273,6 +275,7 @@ export function PurchaseInvoiceForm({
     if (first.length > 0) return report(first[0].message, first[0].target);
 
     if (initial && !(await okToChange(ask, "bill", initial.billId))) return;
+    if (!lockedRecon && !(await confirmYear(invoiceDate))) return;
     setSaving(true);
     try {
       const payload = {

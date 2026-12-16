@@ -4,6 +4,8 @@ import { accounts } from "@/db/schema";
 import { requireTenantSession, can } from "@/lib/session";
 import { peekNextVoucher } from "@/lib/ledger/voucher";
 import { isoFromYmd, todayIso, ymdOf } from "@/lib/calendar";
+import { getActiveFiscalYear } from "@/lib/fiscal";
+import { yearInsteadOfMonth, yearViewOf } from "@/lib/fiscal-view";
 import { PageHeader } from "@/components/ui/page-header";
 import { JournalTabs } from "./journal-tabs";
 
@@ -30,6 +32,9 @@ export default async function JournalPage() {
       .orderBy(asc(accounts.code)),
     peekNextVoucher(session.tenantId),
   ]);
+  // The list opens on this month, or on the whole fiscal year picked in the top bar when today is not in it.
+  const otherYear = yearInsteadOfMonth(yearViewOf(await getActiveFiscalYear(session.tenantId)), todayIso());
+  const period = otherYear ? { from: otherYear.from, to: otherYear.to, label: `FY ${otherYear.code}` } : { ...thisMonth(session.calendar === "BS" ? "BS" : "AD"), label: "This month" };
   const plain = accountList.map((a) => ({ id: a.id, code: a.code, name: a.name, category: a.category }));
 
   return (
@@ -40,7 +45,8 @@ export default async function JournalPage() {
         allAccounts={plain}
         activeAccounts={plain.filter((_, i) => accountList[i].isActive)}
         nextVoucher={nextVoucher}
-        month={thisMonth(session.calendar === "BS" ? "BS" : "AD")}
+        key={period.from}
+        period={period}
         canCreate={can(session, "chart_of_accounts", "create")}
         canReverse={can(session, "chart_of_accounts", "void")}
       />

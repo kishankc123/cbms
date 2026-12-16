@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useState } from "react";
 import { useOpeningDateGuard } from "@/components/inventory/opening-date";
 import { useRouter } from "next/navigation";
@@ -92,6 +93,7 @@ export function SalesReturnForm({
   const [noteNumber, setNoteNumber] = useState("");
   const [customerId, setCustomerId] = useState("");
   const [lines, setLines] = useState<LineRow[]>(() => Array.from({ length: MIN_LINES }, emptyLine));
+  const confirmYear = useConfirmYear();
   const [saving, setSaving] = useState(false);
   const [oldStock, setOldStock] = useState(false);
   const [projectId, setProjectId] = useState("");
@@ -167,6 +169,7 @@ export function SalesReturnForm({
       if (errors[key]) return report(errors[key]!, target);
     }
 
+    if (!(await confirmYear(noteDate))) return;
     setSaving(true);
     try {
       await createSalesReturn({

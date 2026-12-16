@@ -29,15 +29,15 @@ const STATE: Record<EntryState, { label: string; tone: StatusTone }> = {
 const money = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const time = (iso: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kathmandu", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(iso));
 
-/** The entries list: manual entries of this month to begin with; a row opens to its debit and credit lines. */
-export function EntriesList({ accounts, month, opened, canReverse }: { accounts: Account[]; month: { from: string; to: string }; /** An entry to show opened (one just posted), with its date. */ opened: { id: string; date: string } | null; canReverse: boolean }) {
+/** The entries list: manual entries of this month (or of the picked fiscal year) to begin with; a row opens to its debit and credit lines. */
+export function EntriesList({ accounts, period, opened, canReverse }: { accounts: Account[]; /** The dates the list opens on, and what its button calls them. */ period: { from: string; to: string; label: string }; /** An entry to show opened (one just posted), with its date. */ opened: { id: string; date: string } | null; canReverse: boolean }) {
   const router = useRouter();
   const ask = useConfirm();
   const toast = useToast();
   const { report, dialog } = useProblem();
-  // An entry just posted outside this month would be hidden by the month filter, so then all dates are shown.
-  const outside = opened !== null && (opened.date < month.from || opened.date > month.to);
-  const [filters, setFilters] = useState<JournalFilters>({ q: "", from: outside ? "" : month.from, to: outside ? "" : month.to, source: "manual", accountId: "", status: "" });
+  // An entry just posted outside these dates would be hidden, so then all dates are shown.
+  const outside = opened !== null && (opened.date < period.from || opened.date > period.to);
+  const [filters, setFilters] = useState<JournalFilters>({ q: "", from: outside ? "" : period.from, to: outside ? "" : period.to, source: "manual", accountId: "", status: "" });
   const [rows, setRows] = useState<JournalRow[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -109,10 +109,10 @@ export function EntriesList({ accounts, month, opened, canReverse }: { accounts:
     }
   }
 
-  const monthShown = filters.from === month.from && filters.to === month.to;
+  const periodShown = filters.from === period.from && filters.to === period.to;
   const allDates = !filters.from && !filters.to;
   const chip = (on: boolean) => `rounded-full border px-3 py-1 text-xs transition-colors ${on ? "border-accent font-medium text-ink" : "border-line text-ink-2 hover:text-ink"}`;
-  const narrowed = Boolean(filters.q || filters.accountId || filters.status || filters.source !== "manual" || !monthShown);
+  const narrowed = Boolean(filters.q || filters.accountId || filters.status || filters.source !== "manual" || !periodShown);
 
   return (
     <div className="space-y-3">
@@ -149,8 +149,8 @@ export function EntriesList({ accounts, month, opened, canReverse }: { accounts:
       </FilterBar>
 
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={chip(monthShown)} onClick={() => set({ from: month.from, to: month.to })}>
-          This month
+        <button type="button" className={chip(periodShown)} onClick={() => set({ from: period.from, to: period.to })}>
+          {period.label}
         </button>
         <button type="button" className={chip(allDates)} onClick={() => set({ from: "", to: "" })}>
           All dates
@@ -245,7 +245,7 @@ export function EntriesList({ accounts, month, opened, canReverse }: { accounts:
       </DataTable>
 
       {!loading && rows.length === 0 && (
-        <EmptyState icon={BookOpen} title="No entries here" description={narrowed ? "Try other dates or filters." : "No manual entries this month. Choose All dates to see earlier ones, or post one from New entry."} />
+        <EmptyState icon={BookOpen} title="No entries here" description={narrowed ? "Try other dates or filters." : `No manual entries ${period.label === "This month" ? "this month" : `in ${period.label}`}. Choose All dates to see earlier ones, or post one from New entry.`} />
       )}
       <div className="flex items-center justify-between text-xs text-ink-2">
         <span>{loading ? "Loading…" : `${rows.length}${hasMore ? "+" : ""} ${rows.length === 1 ? "entry" : "entries"}`}</span>

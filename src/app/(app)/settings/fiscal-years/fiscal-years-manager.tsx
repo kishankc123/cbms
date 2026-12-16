@@ -215,6 +215,14 @@ export function FiscalYearsManager({ data, isAdmin }: { data: Data; isAdmin: boo
         <div className="rounded-lg border border-gray-200 bg-white p-5 space-y-4">
           <h3 className="text-sm font-semibold text-gray-900">Year-End Closing — {reviewData.fiscalYear.code}</h3>
 
+          {reviewData.blockers.length > 0 && (
+            <ul className="space-y-1 rounded-md border border-line bg-app px-3 py-2 text-[13px] text-[var(--danger-text)]">
+              {reviewData.blockers.map((b) => (
+                <li key={b}>{b}</li>
+              ))}
+            </ul>
+          )}
+
           <div>
             <p className="text-xs font-medium text-gray-500 mb-2">Closing checklist</p>
             <ul className="space-y-1 text-sm">
@@ -262,7 +270,7 @@ export function FiscalYearsManager({ data, isAdmin }: { data: Data; isAdmin: boo
           </div>
 
           {!reviewData.canClose ? (
-            <p className="text-sm text-red-600">Cannot close fiscal year. {reviewData.issues.length} issue{reviewData.issues.length === 1 ? "" : "s"} require attention above.</p>
+            <p className="text-sm text-red-600">This fiscal year can&apos;t be closed yet. See what needs attention above.</p>
           ) : (
             <p className="text-sm text-gray-500">Closing this fiscal year will prevent normal posting into it and it will remain closed until an administrator reopens it.</p>
           )}

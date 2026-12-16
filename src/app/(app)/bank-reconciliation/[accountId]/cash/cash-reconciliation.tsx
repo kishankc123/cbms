@@ -18,7 +18,7 @@ import { ExpenseFormModal } from "../../../expenses/expense-form-modal";
 import { CountForm } from "../../../reports/daybook/cash-count";
 import type { CashWorkspace, HistoryRow, ReconEntry } from "@/lib/ledger/cash-reconcile";
 import { settle } from "@/lib/ledger/cash-reconcile-rules";
-import { explainExcessAction, getCashWorkspaceAction, getReconEntriesAction, reopenCashReconciliationAction, signOffCashAction } from "../../cash-actions";
+import { explainExcessAction, getCashWorkspaceAction, getReconEntriesAction, reopenCashReconciliationAction, signOffCashAction, undoReopenedAdjustmentAction } from "../../cash-actions";
 
 const th = "border-b border-line bg-app px-2.5 py-1.5 text-left text-xs font-medium text-ink-2";
 const td = "border-b border-line px-2.5 py-1.5 align-top";
@@ -92,6 +92,24 @@ export function CashReconciliation({
   const untickedCount = ws.lines.length - ticked.size;
   // The day this reconciliation is "up to": the latest entry ticked, or the cut-off when none is. A short or excess is posted on it.
   const adjustDate = ws.lines.reduce((d, l) => (ticked.has(l.id) && l.date > d ? l.date : d), ticked.size > 0 ? "" : ws.asOf) || ws.asOf;
+
+  /** A reopened reconciliation whose short or excess is still in the books: reverse it. */
+  async function undoAdjustment(h: HistoryRow) {
+    const word = h.adjustment < 0 ? "short" : "excess";
+    if (!(await ask(`Undo the ${money.format(Math.abs(h.adjustment))} ${word} posted at the reconciliation up to ${h.through}? A reversing entry is posted, so your books no longer carry this ${word}. The original stays in the journal, marked reversed.`, { confirmLabel: `Undo ${word}`, danger: true }))) return;
+    setBusy(true);
+    try {
+      await undoReopenedAdjustmentAction({ reconId: h.id, bankAccountId });
+      toast.success(`The ${word} was undone.`);
+    } catch (e) {
+      report(e instanceof Error ? e.message : `Could not undo the ${word}`, null);
+      return;
+    } finally {
+      setBusy(false);
+    }
+    await load(ws.asOf);
+    router.refresh();
+  }
 
   async function load(asOf: string) {
     setBusy(true);
@@ -500,6 +518,11 @@ export function CashReconciliation({
                         {canEdit && h.adjustment > 0 && h.remaining > 0 && (
                           <button type="button" onClick={() => setExplainOver(h)} className="mr-3 text-xs text-accent hover:underline">
                             Explain
+                          </button>
+                        )}
+                        {canReopen && h.stranded && (
+                          <button type="button" onClick={() => void undoAdjustment(h)} disabled={busy} className="mr-3 text-xs text-[var(--danger-text)] hover:underline">
+                            Undo {h.adjustment < 0 ? "short" : "excess"}
                           </button>
                         )}
                         {canReopen && h.status === "reconciled" && (

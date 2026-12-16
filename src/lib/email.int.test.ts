@@ -3,7 +3,7 @@ import { eq, like } from "drizzle-orm";
 import { db } from "@/db";
 import { emailLog } from "@/db/schema";
 import { isDeliveryFailure, sendEmail } from "./email";
-import { emailLog24h, listEmailLog, verificationEmailProblem } from "./email-log";
+import { emailLog24h, listEmailLog, verificationEmailFailed } from "./email-log";
 
 const TAG = `ztest-${Date.now()}`;
 const addr = (n: string) => `${TAG}-${n}@example.com`;
@@ -79,13 +79,13 @@ describe("the sent-mail log", () => {
     const to = addr("e");
     globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ message: "Domain not verified" }), { status: 422 })) as typeof fetch;
     await sendEmail(mail(to));
-    expect(await verificationEmailProblem(to)).toMatch(/Domain not verified/);
+    expect(await verificationEmailFailed(to)).toBe(true);
     // another kind of email does not hide it
     await sendEmail(mail(to, "invitation"));
-    expect(await verificationEmailProblem(to)).toMatch(/Domain not verified/);
+    expect(await verificationEmailFailed(to)).toBe(true);
     globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ id: "x" }), { status: 200 })) as typeof fetch;
     await sendEmail(mail(to));
-    expect(await verificationEmailProblem(to)).toBeNull();
+    expect(await verificationEmailFailed(to)).toBe(false);
   });
 
   it("the platform list filters by outcome and counts the last day", async () => {

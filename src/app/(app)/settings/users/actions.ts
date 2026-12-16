@@ -131,7 +131,7 @@ export async function getMemberForEdit(userId: string) {
 }
 export type MemberForEdit = NonNullable<Awaited<ReturnType<typeof getMemberForEdit>>>;
 
-export async function inviteUser(input: { email: string; roleId: string }): Promise<{ ok: true; devLink?: string; /** Set when the invitation email did not go: why, in words a person can act on. */ emailProblem?: string } | { ok: false; error: string }> {
+export async function inviteUser(input: { email: string; roleId: string }): Promise<{ ok: true; devLink?: string; /** The invitation email did not go. */ emailFailed: boolean } | { ok: false; error: string }> {
   const session = await requireOrgAdmin();
   const me = await requireUserSession();
   if (!me.emailVerifiedAt) return { ok: false, error: "Verify your own email address before inviting others." };
@@ -173,7 +173,7 @@ export async function inviteUser(input: { email: string; roleId: string }): Prom
 
   revalidatePath("/settings/users");
   // When the email did not go (no provider in development, or a real failure), show the link so the invitation can still be passed on.
-  return { ok: true, devLink: sent.delivered ? undefined : link, emailProblem: isDeliveryFailure(sent.status) ? sent.error : undefined };
+  return { ok: true, devLink: sent.delivered ? undefined : link, emailFailed: isDeliveryFailure(sent.status) };
 }
 
 export async function revokeInvitation(invitationId: string) {

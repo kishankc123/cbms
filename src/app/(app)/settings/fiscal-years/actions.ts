@@ -54,7 +54,7 @@ export async function closeFiscalYear(fiscalYearId: string) {
   // call) can't skip past unresolved drafts, an unbalanced trial balance, or negative stock.
   const readiness = await getYearEndReadiness(session.tenantId, fiscalYearId);
   if (!readiness.canClose) {
-    throw new Error(`Cannot close — ${readiness.issues.map((i) => `${i.label} (${i.count})`).join("; ")}`);
+    throw new Error(`Fiscal year ${fy.code} can't be closed. ${[...readiness.blockers, ...readiness.issues.map((i) => `${i.label} (${i.count}).`)].join(" ")}`);
   }
 
   await db.update(fiscalYears).set({ status: "closed", closedBy: session.userId, closedAt: new Date() }).where(eq(fiscalYears.id, fiscalYearId));

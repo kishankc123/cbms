@@ -1,6 +1,7 @@
 import { IMPORT_FIELDS } from "./fields";
 import type { FieldDef } from "@/lib/import-columns";
 import type { PayKey } from "@/lib/import-payments";
+import { fieldsFor, PROJECT_RULE } from "@/lib/projects/import-project";
 import { PURCHASE_FIELDS } from "@/lib/purchases/import/fields";
 import { EXPENSE_FIELDS } from "@/lib/expenses/import/fields";
 
@@ -26,8 +27,8 @@ const payRules = (totalNote: string, verb: string, example: string): Record<PayK
   mode3: { accepts: "The payment mode of the third part.", example: "Cash" },
 });
 
-function build<K extends string>(fields: FieldDef<K>[], rules: Record<K, Rule>): ColumnGuideRow[] {
-  return fields.map((f) => ({
+function build<K extends string>(fields: FieldDef<K>[], rules: Record<K, Rule>, projectsOn: boolean): ColumnGuideRow[] {
+  return fieldsFor(fields, projectsOn).map((f) => ({
     column: f.label,
     needed: f.required ? "Required" : "Optional",
     accepts: rules[f.key].accepts,
@@ -35,17 +36,18 @@ function build<K extends string>(fields: FieldDef<K>[], rules: Record<K, Rule>):
   }));
 }
 
-export const salesColumnGuide = (): ColumnGuideRow[] =>
+export const salesColumnGuide = (projectsOn = false): ColumnGuideRow[] =>
   build(IMPORT_FIELDS, {
     date: { accepts: DATE, example: "15/04/2083" },
     amount: { accepts: `${MONEY} More than zero. The invoice amount, VAT included. The VAT is worked out from it.`, example: "11300" },
     customer: { accepts: "The customer's name as in your customers. Blank only for a cash sale paid in full.", example: "Himal Traders" },
     billType: { accepts: "Taxable or Zero rated. Blank uses the default you choose.", example: "Taxable" },
     revenue: { accepts: "The name or code of a revenue account (lowest level only: a group that has sub-groups can't be used). Blank uses the default you choose.", example: "Sales Revenue" },
+    project: PROJECT_RULE,
     ...payRules("Not more than the invoice total.", "received", "11300"),
-  });
+  }, projectsOn);
 
-export const purchaseColumnGuide = (): ColumnGuideRow[] =>
+export const purchaseColumnGuide = (projectsOn = false): ColumnGuideRow[] =>
   build(PURCHASE_FIELDS, {
     date: { accepts: DATE, example: "15/04/2083" },
     amount: { accepts: `${MONEY} More than zero. What is paid, VAT included. The VAT is worked out from it.`, example: "5650" },
@@ -55,10 +57,11 @@ export const purchaseColumnGuide = (): ColumnGuideRow[] =>
     description: { accepts: "Free text: what was bought.", example: "Office paper" },
     billType: { accepts: "VAT, PAN, Estimate, Challan or No bill. Only a VAT bill carries VAT.", example: "VAT" },
     vat: { accepts: "Only for a VAT bill: Taxable, Zero-rated or Exempt, for the whole row. Blank is Taxable. A bill that is partly taxable can't be given in one row.", example: "Taxable" },
+    project: PROJECT_RULE,
     ...payRules("Not more than the bill total.", "paid", "0"),
-  });
+  }, projectsOn);
 
-export const expenseColumnGuide = (): ColumnGuideRow[] =>
+export const expenseColumnGuide = (projectsOn = false): ColumnGuideRow[] =>
   build(EXPENSE_FIELDS, {
     date: { accepts: DATE, example: "15/04/2083" },
     amount: { accepts: `${MONEY} More than zero. What is paid, VAT included. The VAT is worked out from it, or taken from the VAT amount if you give one.`, example: "20000" },
@@ -70,8 +73,9 @@ export const expenseColumnGuide = (): ColumnGuideRow[] =>
     billType: { accepts: "VAT, PAN, Estimate, Challan or No bill. Only a VAT bill carries VAT.", example: "PAN" },
     vat: { accepts: `${MONEY} Only with a VAT bill. Blank: worked out at the VAT rate.`, example: "2600" },
     tds: { accepts: `${MONEY} Withheld from the payee, so not more than the total.`, example: "1000" },
+    project: PROJECT_RULE,
     ...payRules("Not more than the amount payable (after TDS).", "paid", "0"),
-  });
+  }, projectsOn);
 
 /** The rows of the "Columns" sheet in a template. */
 export const guideSheet = (guide: ColumnGuideRow[]): string[][] => [["Column", "Required?", "What to enter", "Example"], ...guide.map((g) => [g.column, g.needed, g.accepts, g.example])];

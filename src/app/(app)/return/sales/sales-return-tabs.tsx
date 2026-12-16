@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { SalesReturnForm } from "./return-form";
 import { SalesReturnsTable } from "./returns-table";
 import { ConfirmDialog } from "../../sales/confirm-dialog";
@@ -22,6 +22,7 @@ export function SalesReturnTabs({
   hasOldStock,
   vatRate,
   noteList,
+  yearNote,
   initialTab,
 }: {
   customers: Customer[];
@@ -30,6 +31,8 @@ export function SalesReturnTabs({
   hasOldStock: boolean;
   vatRate: number;
   noteList: Note[];
+  /** Says which fiscal year the list shows. */
+  yearNote?: ReactNode;
   initialTab: TabId;
 }) {
   const [tab, setTab] = useState<TabId>(initialTab);
@@ -58,6 +61,7 @@ export function SalesReturnTabs({
         ))}
       </div>
 
+      {tab === "notes" && yearNote}
       {tab === "notes" && <SalesReturnsTable noteList={noteList} customerById={customerById} />}
       {tab === "new" && <SalesReturnForm customers={customers} items={items} trackCogs={trackCogs} hasOldStock={hasOldStock} vatRate={vatRate} onDirtyChange={setDirty} />}
 

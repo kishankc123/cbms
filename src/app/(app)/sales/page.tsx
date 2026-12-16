@@ -9,6 +9,9 @@ import { salesVatRate } from "@/lib/sales/vat";
 import { paymentModesByInvoice } from "@/lib/sales/invoice-payment-modes";
 import { buildInvoiceNumber } from "@/lib/invoice-number";
 import { nextFreeInvoiceNumber } from "@/lib/sales/invoice-numbering";
+import { getActiveFiscalYear } from "@/lib/fiscal";
+import { splitByYear, yearViewOf } from "@/lib/fiscal-view";
+import { FiscalYearNote } from "@/components/fiscal-year-note";
 import { SalesEntryTabs } from "./sales-entry-tabs";
 import { InvoicesTable } from "./invoices-table";
 import { SalesViewTabs } from "./sales-view-tabs";
@@ -34,7 +37,10 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
   const vatRate = await salesVatRate(session.tenantId);
   const trackCogs = await getTrackInventory(session.tenantId);
   const customerById = Object.fromEntries(customerList.map((c) => [c.id, c]));
-  const paymentModes = await paymentModesByInvoice(session.tenantId, invoiceList.map((i) => i.id));
+  // The list and its totals follow the fiscal year picked in the top bar; invoice numbering below still looks at every invoice.
+  const year = yearViewOf(await getActiveFiscalYear(session.tenantId));
+  const shown = splitByYear(invoiceList, (i) => i.invoiceDate, year);
+  const paymentModes = await paymentModesByInvoice(session.tenantId, shown.rows.map((i) => i.id));
 
   // Continues the same sequence Multi-invoice draws from — the same "so far + 1" starting point, skipped
   // forward past every invoice number already on record (single or multi) so the two entry forms never hand
@@ -69,8 +75,10 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
           />
         }
         invoices={
+          <div className="space-y-4">
+          <FiscalYearNote code={year?.code ?? null} hidden={shown.hidden} one="invoice" many="invoices" />
           <InvoicesTable
-            invoiceList={invoiceList}
+            invoiceList={shown.rows}
             paymentModes={paymentModes}
             customerById={customerById}
             customers={customerList}
@@ -80,6 +88,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
             customerBalances={customerBalances}
             vatRate={vatRate}
           />
+          </div>
         }
       />
     </div>

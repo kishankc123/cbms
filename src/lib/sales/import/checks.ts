@@ -6,7 +6,7 @@ import type { SalesBillTypeValue } from "./values";
 // review screen and the import itself both run this, so what you approved is what gets posted.
 
 export type RowStatus = "ready" | "attention" | "duplicate" | "skipped";
-export type RowIssue = "date" | "locked" | "amount" | "billType" | "revenue" | "paid" | "account" | "customer";
+export type RowIssue = "date" | "locked" | "amount" | "billType" | "revenue" | "paid" | "account" | "customer" | "project";
 
 export type CustomerState = "none" | "matched" | "create" | "unknown" | "skipped";
 
@@ -23,6 +23,8 @@ export type RowCheckInput = {
   /** The revenue account named in the file: none given, found, or named but not one that can be chosen. */
   revenue?: "none" | "ok" | "unknown";
   revenueText?: string;
+  /** Why the Project cell can't be used, when it can't. */
+  projectProblem?: string | null;
   customer: CustomerState;
   duplicate: boolean;
   settings: {
@@ -63,7 +65,8 @@ export function checkRow(i: RowCheckInput): RowCheck {
 
   if (i.billType === null) flag("billType", `"${i.billTypeText ?? ""}" isn't a bill type. Use taxable or zero-rated.`);
   const billType: SalesBillTypeValue = i.billType ?? i.settings.defaultBillType;
-  if (i.revenue === "unknown") flag("revenue", `"${i.revenueText ?? ""}" isn't a revenue account you can post to (a group that has sub-groups can't be chosen; pick one of its sub-groups).`);
+  if (i.projectProblem) flag("project", i.projectProblem);
+  if (i.revenue === "unknown") flag("revenue",`"${i.revenueText ?? ""}" isn't a revenue account you can post to (a group that has sub-groups can't be chosen; pick one of its sub-groups).`);
 
   let computed: RowCheck["computed"] = null;
   const amountOk = !i.amount.invalid && i.amount.value !== null && i.amount.value > 0;
