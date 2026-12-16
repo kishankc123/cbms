@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ReportFilter } from "@/components/calendar/report-filter";
 import { DateCells, DateDisplayControl, DateHead, dateColumnCount, useDateDisplay } from "@/components/calendar/report-dates";
@@ -8,7 +8,7 @@ import { exportDateColumns, exportDateHeaders, type DateRange } from "@/lib/cale
 import { D } from "@/components/calendar/date-text";
 import { EntryPopup } from "@/components/ledger/entry-popup";
 import { ReversalTags, ReversedToggle } from "@/components/ledger/reversal-ui";
-import { visibleLedgerLines } from "@/lib/ledger/ledger-lines";
+import { ShowMoreRow, useLedgerLines, type LedgerPage } from "../use-ledger-lines";
 
 type Account = { id: string; code: string; name: string; subCategory: string | null };
 type Line = {
@@ -41,7 +41,7 @@ export function LedgerView({
   from: string;
   to: string;
   fiscal: DateRange | null;
-  ledger: { accountId: string; accountLabel: string; openingBalance: number; lines: Line[] } | null;
+  ledger: ({ accountId: string; accountLabel: string; openingBalance: number } & LedgerPage<Line>) | null;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -50,8 +50,7 @@ export function LedgerView({
   // The transaction whose pop-up is open.
   const [openEntry, setOpenEntry] = useState<string | null>(null);
   // Entries that were reversed (a void or an edit), and the entries that reversed them, are hidden unless asked for.
-  const [showReversed, setShowReversed] = useState(false);
-  const shown = useMemo(() => (ledger ? visibleLedgerLines(ledger.lines, ledger.openingBalance, showReversed) : null), [ledger, showReversed]);
+  const { page: shown, showReversed, setShowReversed, waiting, busy, showMore, allLines, dialog } = useLedgerLines<Line>(ledger, { book: "ledger", accountId, from, to });
 
   function pickAccount(id: string) {
     const next = new URLSearchParams(params.toString());
@@ -62,11 +61,12 @@ export function LedgerView({
     router.push(`${pathname}?${next.toString()}`);
   }
 
-  function exportCsv() {
-    if (!ledger) return;
+  async function exportCsv() {
+    const all = await allLines();
+    if (!ledger || !all) return;
     const header = [...exportDateHeaders(mode), "Reference", "Description", "Debit", "Credit", "Balance"];
     const opening = [...exportDateColumns(mode, from), "", "Opening balance", "", "", fmt(ledger.openingBalance)];
-    const rows = (shown?.lines ?? ledger.lines).map((l) => [
+    const rows = all.map((l) => [
       ...exportDateColumns(mode, l.entryDate),
       l.referenceNumber ?? "",
       l.description ?? l.memo ?? "",
@@ -86,8 +86,6 @@ export function LedgerView({
   const cashBank = accounts.filter(isCashOrBank);
   const other = accounts.filter((a) => !isCashOrBank(a));
   const cols = dateColumnCount(mode);
-  const totalDebit = shown?.lines.reduce((s, l) => s + l.debit, 0) ?? 0;
-  const totalCredit = shown?.lines.reduce((s, l) => s + l.credit, 0) ?? 0;
 
   return (
     <div className="space-y-4">
@@ -126,13 +124,13 @@ export function LedgerView({
               {ledger.accountLabel} <span className="text-sm text-gray-500"><D value={from} /> – <D value={to} /></span>
             </h2>
             <div className="flex items-center gap-4">
-              <ReversedToggle checked={showReversed} onChange={setShowReversed} hiddenPairs={shown?.hiddenPairs ?? 0} />
-              <button type="button" onClick={exportCsv} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-line-strong bg-surface px-3 py-[5px] text-[13px] font-medium text-ink transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-50">
-                Export CSV
+              <ReversedToggle checked={showReversed} onChange={setShowReversed} hiddenPairs={shown?.reversedPairs ?? 0} />
+              <button type="button" onClick={exportCsv} disabled={busy !== null || waiting} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-line-strong bg-surface px-3 py-[5px] text-[13px] font-medium text-ink transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-50">
+                {busy === "export" ? "Exporting..." : "Export CSV"}
               </button>
             </div>
           </div>
-          <table className="border-collapse text-[13px] w-full">
+          <table aria-busy={waiting} className={`border-collapse text-[13px] w-full ${waiting ? "opacity-60" : ""}`}>
             <thead className="text-left text-xs text-ink-2 [&_th]:whitespace-nowrap [&_th]:border-b [&_th]:border-line [&_th]:bg-app">
               <tr>
                 <DateHead mode={mode} />
@@ -186,17 +184,19 @@ export function LedgerView({
                   </td>
                 </tr>
               )}
+              <ShowMoreRow shown={shown?.lines.length ?? 0} count={shown?.count ?? 0} colSpan={cols + 5} loading={busy === "more"} onMore={showMore} />
               <tr className="border-t-2 border-gray-300 font-medium">
                 <td className="px-2.5 py-1.5" colSpan={cols + 2}>Totals</td>
-                <td className="px-2.5 py-1.5 text-center tabular-nums">{fmt(totalDebit)}</td>
-                <td className="px-2.5 py-1.5 text-center tabular-nums">{fmt(totalCredit)}</td>
-                <td className="px-2.5 py-1.5 text-center tabular-nums">{fmt(shown?.lines.at(-1)?.runningBalance ?? ledger.openingBalance)}</td>
+                <td className="px-2.5 py-1.5 text-center tabular-nums">{fmt(shown?.totalDebit ?? 0)}</td>
+                <td className="px-2.5 py-1.5 text-center tabular-nums">{fmt(shown?.totalCredit ?? 0)}</td>
+                <td className="px-2.5 py-1.5 text-center tabular-nums">{fmt(shown?.closingBalance ?? ledger.openingBalance)}</td>
               </tr>
             </tbody>
           </table>
           {openEntry && <EntryPopup entryId={openEntry} scope="ledger" highlightAccountId={ledger.accountId} onClose={() => setOpenEntry(null)} />}
         </>
       )}
+      {dialog}
     </div>
   );
 }

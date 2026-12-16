@@ -2,7 +2,9 @@ import { requireTenantSession, can } from "@/lib/session";
 import { clampToBooksStart, getBooksStart } from "@/lib/ledger/books-start";
 import { BooksStartNote } from "../books-start-note";
 import { cashBook } from "@/lib/ledger/reports";
-import { validateADDate } from "@/lib/calendar";
+import { todayIso, validateADDate } from "@/lib/calendar";
+import { ledgerRange } from "@/lib/ledger/ledger-range";
+import { LEDGER_PAGE } from "@/lib/ledger/ledger-page-size";
 import { getFiscalRange, getActiveFiscalYear, fiscalYearDefaultRange } from "@/lib/fiscal";
 import { CashBookView } from "./cash-book-view";
 import { BackButton } from "@/components/ui/back-button";
@@ -15,16 +17,15 @@ export default async function CashBookPage({ searchParams }: { searchParams: Pro
   if (!can(session, "bank_reconciliation", "view")) throw new Error("Not permitted");
   const sp = await searchParams;
   const [fiscal, activeFiscalYear] = await Promise.all([getFiscalRange(session.tenantId), getActiveFiscalYear(session.tenantId)]);
-  const dflt = fiscalYearDefaultRange(activeFiscalYear, session.calendar);
-  let from = asIso(sp.from) ?? dflt.from;
-  const to = asIso(sp.to) ?? dflt.to;
-  if (from > to) from = to;
+  const year = "allTime" in activeFiscalYear ? null : { from: activeFiscalYear.startDate, to: activeFiscalYear.endDate };
+  const asked = ledgerRange({ from: asIso(sp.from), to: asIso(sp.to) }, year, fiscalYearDefaultRange(activeFiscalYear, session.calendar), session.calendar, todayIso());
+  const to = asked.to;
   // The books begin on the books start date: a report cannot start before it, and the opening balances are then its opening line.
   const booksStart = (await getBooksStart(session.tenantId)).date;
-  const span = clampToBooksStart({ from, to }, booksStart);
-  from = span.from;
+  const span = clampToBooksStart(asked, booksStart);
+  const from = span.from;
 
-  const { accountLabels, openingBalance, lines } = await cashBook(session.tenantId, new Date(from + "T00:00:00Z"), new Date(to + "T00:00:00Z"));
+  const { accountLabels, openingBalance, ...first } = await cashBook(session.tenantId, new Date(from + "T00:00:00Z"), new Date(to + "T00:00:00Z"), { showReversed: false, limit: LEDGER_PAGE });
 
   return (
     <div className="space-y-4">
@@ -33,7 +34,7 @@ export default async function CashBookPage({ searchParams }: { searchParams: Pro
         <PageHeader title="Cash Book" className="!mb-0" />
       </div>
       <BooksStartNote date={booksStart} calendar={session.calendar} clamped={span.clamped} beforeBooks={span.beforeBooks} />
-      <CashBookView accountLabels={accountLabels} openingBalance={openingBalance} lines={lines} from={from} to={to} fiscal={fiscal} />
+      <CashBookView accountLabels={accountLabels} openingBalance={openingBalance} first={first} from={from} to={to} fiscal={fiscal} />
     </div>
   );
 }

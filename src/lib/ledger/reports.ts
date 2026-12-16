@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lt, lte, gte, inArray, or, like, not } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, lte, gte, inArray, or, like, not, sql } from "drizzle-orm";
 import { getAccountByRole } from "@/lib/compliance/tax-accounts";
 import { db } from "@/db";
 import { accounts, journalEntries, journalLines, users } from "@/db/schema";
@@ -16,6 +16,8 @@ import { recordedDescriptions } from "@/lib/ledger/recorded-description";
 // so callers pass JS Date objects for convenience but we compare as date strings —
 // this is what avoids the UTC/local off-by-one-day bug.
 const toDateStr = (d: Date) => d.toISOString().slice(0, 10);
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 // An opening balance is entered as of a date, usually the first day of the books, which is also the first day of a report that starts there. It belongs on
 // the report's "Opening balance" line, not among the transactions of the period: so what the books already held on the first day counts as the balance
@@ -236,7 +238,6 @@ export async function cashFlowStatement(tenantId: string, periodStart: Date, per
     else financing.push(line); // equity
   }
 
-  const round2 = (n: number) => Math.round(n * 100) / 100;
 
   // Depreciation reduces profit but moves no cash: add it back under operating, and take it out of the accumulated-depreciation
   // movement (which would otherwise show it as an investing inflow). What stays there is only what a disposal released.
@@ -292,7 +293,103 @@ export async function cashFlowStatement(tenantId: string, periodStart: Date, per
   };
 }
 
-export async function generalLedger(tenantId: string, accountId: string, periodStart: Date, periodEnd: Date) {
+/** Which lines of a ledger to give: all of them unless a page is asked for. Reversed pairs are shown unless told otherwise. */
+export type LedgerLineOptions = { showReversed?: boolean; offset?: number; limit?: number };
+
+type RawLedgerLine = {
+  accountId: string;
+  entryId: string;
+  isReversed: boolean;
+  reversalOfId: string | null;
+  entryDate: string;
+  referenceNumber: string | null;
+  memo: string | null;
+  description: string | null;
+  debit: number;
+  credit: number;
+  runningBalance: number;
+  sourceType: string;
+  sourceId: string | null;
+};
+
+/**
+ * The lines of one or more accounts over a period with their running balance, and what the whole period adds up to. The database does the adding, so a page of
+ * a long ledger costs no more to send than a page of a short one; the opening balance, totals, closing balance and count are always those of the whole period.
+ *
+ * With showReversed off, an original and the entry that reversed it are both left out, but only when both are in the period: a pair split by the period's edge
+ * stays, because the opening balance already includes the original. (The same rule as visibleLedgerLines, for a ledger that is not all in the browser.)
+ */
+async function ledgerLines(tenantId: string, accountIds: string[], normal: "debit" | "credit", from: string, to: string, opts: LedgerLineOptions) {
+  const sign = normal === "debit" ? sql`1` : sql`-1`;
+  const marked = sql`base as (
+      select ${journalLines.id} as line_id, ${journalLines.accountId} as account_id, ${journalEntries.id} as entry_id, ${journalEntries.isReversed} as is_reversed,
+        ${journalEntries.reversalOfId} as reversal_of_id, ${journalEntries.entryDate} as entry_date, ${journalEntries.createdAt} as created_at,
+        ${journalEntries.referenceNumber} as reference_number, ${journalEntries.memo} as memo, ${journalLines.description} as description,
+        ${journalLines.debitAmount} as debit, ${journalLines.creditAmount} as credit, ${journalEntries.sourceType} as source_type, ${journalEntries.sourceId} as source_id
+      from ${journalLines} inner join ${journalEntries} on ${journalLines.journalEntryId} = ${journalEntries.id}
+      where ${and(eq(journalEntries.tenantId, tenantId), inArray(journalLines.accountId, accountIds), inPeriod(from, to))}
+    ), marked as (
+      select *, (entry_id in (select reversal_of_id from base where reversal_of_id is not null)) as undone,
+        (reversal_of_id is not null and reversal_of_id in (select entry_id from base)) as undoing
+      from base
+    )`;
+  const wanted = opts.showReversed === false ? sql`not undone and not undoing` : sql`true`;
+  const offset = opts.offset ?? 0;
+  const inPage = opts.limit === undefined ? sql`rn > ${offset}` : sql`rn > ${offset} and rn <= ${offset + opts.limit}`;
+
+  const [[prior], sums, rows] = await Promise.all([
+    db
+      .select({ balance: sql<string>`coalesce(sum(${journalLines.debitAmount} - ${journalLines.creditAmount}), 0) * ${sign}` })
+      .from(journalLines)
+      .innerJoin(journalEntries, eq(journalLines.journalEntryId, journalEntries.id))
+      .where(and(eq(journalEntries.tenantId, tenantId), inArray(journalLines.accountId, accountIds), broughtIn(from))),
+    db.execute(sql`with ${marked}
+      select count(*) filter (where ${wanted}) as n, coalesce(sum(debit) filter (where ${wanted}), 0) as debit, coalesce(sum(credit) filter (where ${wanted}), 0) as credit,
+        count(distinct entry_id) filter (where undone) as pairs
+      from marked`),
+    db.execute(sql`with ${marked}, shown as (
+        select *, row_number() over w as rn, sum((debit - credit) * ${sign}) over (w rows unbounded preceding) as moved
+        from marked where ${wanted}
+        window w as (order by entry_date, created_at, entry_id, line_id)
+      )
+      select account_id, entry_id, is_reversed, reversal_of_id, entry_date::text as entry_date, reference_number, memo, description, debit, credit, moved, source_type, source_id
+      from shown where ${inPage} order by rn`),
+  ]);
+
+  const openingBalance = round2(Number(prior?.balance ?? 0));
+  const t = (sums as unknown as { n: string; debit: string; credit: string; pairs: string }[])[0];
+  const totalDebit = round2(Number(t.debit));
+  const totalCredit = round2(Number(t.credit));
+  const lines: RawLedgerLine[] = (rows as unknown as Record<string, unknown>[]).map((r) => ({
+    accountId: r.account_id as string,
+    entryId: r.entry_id as string,
+    isReversed: r.is_reversed as boolean,
+    reversalOfId: r.reversal_of_id as string | null,
+    entryDate: r.entry_date as string,
+    referenceNumber: r.reference_number as string | null,
+    memo: r.memo as string | null,
+    description: r.description as string | null,
+    debit: Number(r.debit),
+    credit: Number(r.credit),
+    runningBalance: round2(openingBalance + Number(r.moved)),
+    sourceType: r.source_type as string,
+    sourceId: r.source_id as string | null,
+  }));
+  return {
+    openingBalance,
+    lines,
+    /** How many lines the whole period has (of those asked for), and what they add up to. */
+    count: Number(t.n),
+    totalDebit,
+    totalCredit,
+    closingBalance: round2(openingBalance + (normal === "debit" ? totalDebit - totalCredit : totalCredit - totalDebit)),
+    /** Entries that were reversed within the period, with the entry that reversed them. */
+    reversedPairs: Number(t.pairs),
+  };
+}
+
+/** One account's ledger over a period. All of its lines unless a page is asked for; the balances and totals are always those of the whole period. */
+export async function generalLedger(tenantId: string, accountId: string, periodStart: Date, periodEnd: Date, opts: LedgerLineOptions = {}) {
   const [account] = await db
     .select()
     .from(accounts)
@@ -300,59 +397,15 @@ export async function generalLedger(tenantId: string, accountId: string, periodS
     .limit(1);
   if (!account) throw new Error("Account not found");
 
-  const rows = await db
-    .select({
-      entryId: journalEntries.id,
-      isReversed: journalEntries.isReversed,
-      reversalOfId: journalEntries.reversalOfId,
-      entryDate: journalEntries.entryDate,
-      referenceNumber: journalEntries.referenceNumber,
-      memo: journalEntries.memo,
-      description: journalLines.description,
-      debitAmount: journalLines.debitAmount,
-      creditAmount: journalLines.creditAmount,
-      sourceType: journalEntries.sourceType,
-      sourceId: journalEntries.sourceId,
-    })
-    .from(journalLines)
-    .innerJoin(journalEntries, eq(journalLines.journalEntryId, journalEntries.id))
-    .where(
-      and(
-        eq(journalEntries.tenantId, tenantId),
-        eq(journalLines.accountId, accountId),
-        inPeriod(toDateStr(periodStart), toDateStr(periodEnd))
-      )
-    )
-    .orderBy(journalEntries.entryDate, journalEntries.createdAt);
-
-  const normal = NORMAL_BALANCE[account.category];
-
-  // Balance carried in from before the period, so the running balance is real.
-  const priorLines = await db
-    .select({ debitAmount: journalLines.debitAmount, creditAmount: journalLines.creditAmount })
-    .from(journalLines)
-    .innerJoin(journalEntries, eq(journalLines.journalEntryId, journalEntries.id))
-    .where(and(eq(journalEntries.tenantId, tenantId), eq(journalLines.accountId, accountId), broughtIn(toDateStr(periodStart))));
-  let openingBalance = 0;
-  for (const l of priorLines) {
-    const d = Number(l.debitAmount) - Number(l.creditAmount);
-    openingBalance += normal === "debit" ? d : -d;
-  }
+  const ledger = await ledgerLines(tenantId, [accountId], NORMAL_BALANCE[account.category], toDateStr(periodStart), toDateStr(periodEnd), opts);
 
   // Show the description typed on the document (expense, bill, invoice items); reversal lines keep their "Reversal:" lead.
-  const recorded = await recordedDescriptions(tenantId, rows);
-
-  let running = openingBalance;
-  const withRunningBalance = rows.map((r0) => {
-    const typed = r0.sourceType && r0.sourceId ? recorded.get(r0.sourceType + ":" + r0.sourceId) : undefined;
-    const r = typed ? { ...r0, description: r0.reversalOfId ? "Reversal: " + typed : typed } : r0;
-    const debit = Number(r.debitAmount);
-    const credit = Number(r.creditAmount);
-    running += normal === "debit" ? debit - credit : credit - debit;
-    return { ...r, debit, credit, runningBalance: running };
+  const recorded = await recordedDescriptions(tenantId, ledger.lines);
+  const lines = ledger.lines.map((l) => {
+    const typed = l.sourceId ? recorded.get(l.sourceType + ":" + l.sourceId) : undefined;
+    return typed ? { ...l, description: l.reversalOfId ? "Reversal: " + typed : typed } : l;
   });
-
-  return { account, openingBalance, lines: withRunningBalance };
+  return { account, ...ledger, lines };
 }
 
 export type JournalReportLine = {
@@ -546,76 +599,17 @@ export type CashBookLine = {
  * sub-accounts via dotted codes, same convention chart.ts uses for any parent/child pair), merged into
  * one chronological running balance — one physical cash-on-hand position, not a per-account ledger.
  */
-export async function cashBook(tenantId: string, periodStart: Date, periodEnd: Date) {
+export async function cashBook(tenantId: string, periodStart: Date, periodEnd: Date, opts: LedgerLineOptions = {}) {
   const cashAccounts = await db
     .select()
     .from(accounts)
     .where(and(eq(accounts.tenantId, tenantId), or(eq(accounts.code, "1000"), like(accounts.code, "1000.%"))));
-  if (cashAccounts.length === 0) return { accountLabels: [] as string[], openingBalance: 0, lines: [] as CashBookLine[] };
+  if (cashAccounts.length === 0) return { accountLabels: [] as string[], openingBalance: 0, lines: [] as CashBookLine[], count: 0, totalDebit: 0, totalCredit: 0, closingBalance: 0, reversedPairs: 0 };
 
-  const accountIds = cashAccounts.map((a) => a.id);
   const accountById = new Map(cashAccounts.map((a) => [a.id, a]));
-
-  const rows = await db
-    .select({
-      accountId: journalLines.accountId,
-      entryId: journalEntries.id,
-      isReversed: journalEntries.isReversed,
-      reversalOfId: journalEntries.reversalOfId,
-      entryDate: journalEntries.entryDate,
-      referenceNumber: journalEntries.referenceNumber,
-      memo: journalEntries.memo,
-      description: journalLines.description,
-      debitAmount: journalLines.debitAmount,
-      creditAmount: journalLines.creditAmount,
-      sourceType: journalEntries.sourceType,
-      sourceId: journalEntries.sourceId,
-    })
-    .from(journalLines)
-    .innerJoin(journalEntries, eq(journalLines.journalEntryId, journalEntries.id))
-    .where(
-      and(
-        eq(journalEntries.tenantId, tenantId),
-        inArray(journalLines.accountId, accountIds),
-        inPeriod(toDateStr(periodStart), toDateStr(periodEnd))
-      )
-    )
-    .orderBy(journalEntries.entryDate, journalEntries.createdAt);
-
-  const priorLines = await db
-    .select({ debitAmount: journalLines.debitAmount, creditAmount: journalLines.creditAmount })
-    .from(journalLines)
-    .innerJoin(journalEntries, eq(journalLines.journalEntryId, journalEntries.id))
-    .where(and(eq(journalEntries.tenantId, tenantId), inArray(journalLines.accountId, accountIds), broughtIn(toDateStr(periodStart))));
-  let openingBalance = 0;
-  for (const l of priorLines) openingBalance += Number(l.debitAmount) - Number(l.creditAmount);
-  openingBalance = Math.round(openingBalance * 100) / 100;
-
-  let running = openingBalance;
-  const lines: CashBookLine[] = rows.map((r) => {
-    const debit = Number(r.debitAmount);
-    const credit = Number(r.creditAmount);
-    running = Math.round((running + debit - credit) * 100) / 100;
-    const acc = accountById.get(r.accountId);
-    return {
-      entryId: r.entryId,
-      isReversed: r.isReversed,
-      reversalOfId: r.reversalOfId,
-      entryDate: r.entryDate,
-      referenceNumber: r.referenceNumber,
-      memo: r.memo,
-      description: r.description,
-      accountCode: acc?.code ?? "",
-      accountName: acc?.name ?? "",
-      debit,
-      credit,
-      runningBalance: running,
-      sourceType: r.sourceType,
-      sourceId: r.sourceId,
-    };
-  });
-
-  return { accountLabels: cashAccounts.map((a) => `${a.code} — ${a.name}`), openingBalance, lines };
+  const ledger = await ledgerLines(tenantId, cashAccounts.map((a) => a.id), "debit", toDateStr(periodStart), toDateStr(periodEnd), opts);
+  const lines: CashBookLine[] = ledger.lines.map(({ accountId, ...l }) => ({ ...l, accountCode: accountById.get(accountId)?.code ?? "", accountName: accountById.get(accountId)?.name ?? "" }));
+  return { accountLabels: cashAccounts.map((a) => `${a.code} — ${a.name}`), ...ledger, lines };
 }
 
 export type CashBankMovementAccount = {
@@ -689,7 +683,6 @@ export async function cashBankMovement(tenantId: string, periodStart: Date, peri
     bySourceMap.set(l.sourceType, s);
   }
 
-  const round2 = (n: number) => Math.round(n * 100) / 100;
   const accountRows: CashBankMovementAccount[] = cashBankAccounts.map((a) => {
     const opening = round2(openingByAccount.get(a.id) ?? 0);
     const m = movementByAccount.get(a.id) ?? { totalIn: 0, totalOut: 0 };
