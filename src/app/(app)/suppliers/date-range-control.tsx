@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { DatePicker } from "@/components/calendar/date-picker";
+import { DatePicker, isInDatePicker } from "@/components/calendar/date-picker";
 import { useCalendar, useFormatDate } from "@/components/calendar/calendar-provider";
 import { presetRange, type RangePreset } from "@/lib/calendar";
 export type DateFilter = { mode: "all" | "range"; from: string; to: string };
@@ -24,7 +24,8 @@ export function DateRangeControl({
   useEffect(() => {
     if (!open) return;
     function onClickOutside(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      // A click in the From or To calendar is inside this box, though the calendar opens in its own layer.
+      if (ref.current && !ref.current.contains(e.target as Node) && !isInDatePicker(e.target)) setOpen(false);
     }
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") setOpen(false);
