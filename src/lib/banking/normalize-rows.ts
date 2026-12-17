@@ -11,6 +11,9 @@ export type ColumnMapping = {
   balance?: string;
 };
 
+/** A row of the file that is not imported, and why: no readable date, or no amount. `line` counts the statement's rows from 1; `text` is what the row says, to find it. */
+export type SkippedStatementRow = { line: number; reason: "no_date" | "no_amount"; text: string };
+
 export type NormalizedStatementRow = {
   transactionDate: string; // YYYY-MM-DD
   description: string;
@@ -40,7 +43,7 @@ export function normalizeStatementRows(
   headers: string[],
   rows: string[][],
   mapping: ColumnMapping
-): { valid: NormalizedStatementRow[]; skipped: number } {
+): { valid: NormalizedStatementRow[]; skipped: number; skippedRows: SkippedStatementRow[] } {
   const dateIdx = columnIndex(headers, mapping.date);
   const descIdx = columnIndex(headers, mapping.description);
   const debitIdx = columnIndex(headers, mapping.debit);
@@ -50,7 +53,9 @@ export function normalizeStatementRows(
   const balanceIdx = columnIndex(headers, mapping.balance);
 
   const valid: NormalizedStatementRow[] = [];
-  let skipped = 0;
+  const skippedRows: SkippedStatementRow[] = [];
+  const skip = (rowIndex: number, row: string[], reason: SkippedStatementRow["reason"]) =>
+    skippedRows.push({ line: rowIndex + 1, reason, text: row.map((c) => (c ?? "").trim()).filter(Boolean).join(" · ").slice(0, 120) });
   // Two identical transactions on the same day are two transactions: the n-th identical row in a file gets its own
   // identity (the first keeps the plain one, so files imported earlier still match), and re-importing the same
   // file — or an overlapping one — still recognises every row.
@@ -59,7 +64,7 @@ export function normalizeStatementRows(
   for (const [rowIndex, row] of rows.entries()) {
     const transactionDate = importedDate(dateIdx >= 0 ? row[dateIdx] : undefined).iso;
     if (!transactionDate) {
-      skipped++;
+      skip(rowIndex, row, "no_date");
       continue;
     }
 
@@ -77,7 +82,7 @@ export function normalizeStatementRows(
     }
 
     if (amount === 0) {
-      skipped++;
+      skip(rowIndex, row, "no_amount");
       continue;
     }
 
@@ -92,5 +97,32 @@ export function normalizeStatementRows(
     valid.push({ transactionDate, description, reference, amount, runningBalance, dedupeHash, raw: row });
   }
 
-  return { valid, skipped };
+  return { valid, skipped: skippedRows.length, skippedRows };
+}
+
+// Words banks use for each column, in order of preference. Used when no layout has been saved for the account, so the person only checks
+// the matches rather than making them all. Whole-word matches on the column's name, case ignored.
+const GUESSES: [keyof ColumnMapping, RegExp][] = [
+  ["date", /\b(txn|transaction|value|posting|tran)?\s*date\b|^date/i],
+  ["description", /\b(particulars?|description|narration|details?|remarks?)\b/i],
+  ["debit", /\b(debit|dr|withdrawals?|withdrawn|paid out|money out)\b/i],
+  ["credit", /\b(credit|cr|deposits?|paid in|money in)\b/i],
+  ["balance", /\bbalance\b/i],
+  ["reference", /\b(ref(erence)?|cheque|chq|instrument)\b/i],
+  ["amount", /\bamount\b/i],
+];
+
+/** A first guess at which column holds what, from the column names alone. A column is used once; an Amount column only when there is no Debit or Credit. */
+export function guessColumnMapping(headers: string[]): ColumnMapping {
+  const out: ColumnMapping = { date: "" };
+  const used = new Set<string>();
+  for (const [field, pattern] of GUESSES) {
+    if (field === "amount" && (out.debit || out.credit)) continue;
+    const h = headers.find((x) => !used.has(x) && pattern.test(x.trim()));
+    if (h) {
+      out[field] = h;
+      used.add(h);
+    }
+  }
+  return out;
 }
