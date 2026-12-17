@@ -33,6 +33,7 @@ import { todayIso } from "@/lib/calendar";
 import { DatePicker } from "@/components/calendar/date-picker";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { StatusPill } from "@/components/ui/status-pill";
+import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import { useProblem } from "@/components/problem-dialog";
 import { D, DT } from "@/components/calendar/date-text";
 type BankAccountOption = { id: string; label: string };
@@ -52,12 +53,28 @@ const FILTERS: { key: Filter; label: string }[] = [
 ];
 
 // Green: an exact match (or already matched). Amber: a likely match that needs your OK. Red: nothing found.
+// How far a line has got is shown by a bar on the card's left edge; the card itself stays plain, so red means only "nothing found" and never "money out".
 const TONE: Record<State, string> = {
-  matched: "border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-text)]",
-  exact: "border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-text)]",
-  likely: "border-[var(--status-action-border)] bg-[var(--status-action-bg)] text-[var(--status-action-text)]",
-  none: "border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] text-[var(--status-critical-text)]",
+  matched: "border-l-[var(--status-success-text)]",
+  exact: "border-l-[var(--status-success-text)]",
+  likely: "border-l-[var(--status-action-text)]",
+  none: "border-l-[var(--status-critical-text)]",
 };
+const CARD = "rounded-lg border border-l-[3px] border-line bg-surface px-3 py-2 text-sm text-ink";
+
+/** An amount with the way the money went spelled out: IN (into the bank) or OUT, and no minus sign to spot. */
+function InOutAmount({ amount }: { amount: number }) {
+  const into = amount >= 0;
+  return (
+    <span className="inline-flex shrink-0 items-center gap-2">
+      <StatusPill tone={into ? "success" : "action"}>
+        {into ? <ArrowDownLeft aria-hidden className="mr-0.5 h-3 w-3" /> : <ArrowUpRight aria-hidden className="mr-0.5 h-3 w-3" />}
+        {into ? "IN" : "OUT"}
+      </StatusPill>
+      <span className={`tabular-nums font-medium ${into ? "text-[var(--status-success-text)]" : ""}`}>{fmt(Math.abs(amount))}</span>
+    </span>
+  );
+}
 
 const OLD_AFTER_DAYS = 15;
 const fmt = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2 });
@@ -348,8 +365,8 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
           return (
             <div key={r.line.id} className="grid grid-cols-[2rem_1fr_1fr] items-stretch gap-2 lg:grid-cols-[2rem_1fr_1fr_11rem]">
               <div className="flex items-center justify-center text-xs text-[var(--text-secondary)]">{i + 1}</div>
-              <div className={`rounded-lg border px-3 py-2 text-sm ${TONE[r.state]}`}>
-                <p className="flex items-center justify-between gap-2 text-xs opacity-80">
+              <div className={`${CARD} ${TONE[r.state]}`}>
+                <p className="flex items-center justify-between gap-2 text-xs text-ink-2">
                   <span>
                     <D value={r.line.transactionDate} />
                     {r.state !== "matched" && days > OLD_AFTER_DAYS ? ` · ${days} days old` : ""}
@@ -366,17 +383,17 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
                 </p>
                 <p className="flex items-center justify-between gap-3">
                   <span className="min-w-0 truncate">{r.line.description || "—"}</span>
-                  <span className="shrink-0 tabular-nums">{fmt(r.line.amount)}</span>
+                  <InOutAmount amount={r.line.amount} />
                 </p>
-                {r.line.flagged && r.line.flagNote && <p className="mt-1 text-xs italic opacity-90">Flagged: {r.line.flagNote}</p>}
+                {r.line.flagged && r.line.flagNote && <p className="mt-1 text-xs italic text-[var(--status-critical-text)]">Flagged: {r.line.flagNote}</p>}
               </div>
-              <div className={`rounded-lg border px-3 py-2 text-sm ${TONE[r.state]}`}>
+              <div className={`${CARD} ${TONE[r.state]}`}>
                 {match.length === 0 ? (
-                  <p className="flex h-full items-center justify-center">No transaction found</p>
+                  <p className="flex h-full items-center justify-center text-[var(--status-critical-text)]">No transaction found</p>
                 ) : (
                   match.map((m, k) => (
                     <div key={k}>
-                      <p className="text-xs opacity-80">
+                      <p className="text-xs text-ink-2">
                         <D value={m.date} />
                         {r.state === "likely" && r.suggestion ? ` · ${r.suggestion.score}% sure` : ""}
                         {r.cheque ? ` · cheque date · ${r.cheque.score}% sure` : ""}
@@ -384,7 +401,7 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
                       </p>
                       <p className="flex items-center justify-between gap-3">
                         <span className="min-w-0 truncate">{m.text}</span>
-                        <span className="shrink-0 tabular-nums">{fmt(m.amount)}</span>
+                        <InOutAmount amount={m.amount} />
                       </p>
                     </div>
                   ))
