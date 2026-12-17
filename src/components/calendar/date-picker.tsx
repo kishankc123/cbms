@@ -2,6 +2,12 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+
+/**
+ * The calendar opens in its own layer at the end of the page, outside whatever holds the field. A pop-up that closes on a click outside
+ * itself must not count a click on this calendar as outside, or it closes before the date is picked: check with this.
+ */
+export const isInDatePicker = (target: EventTarget | null) => target instanceof Element && target.closest("[data-date-picker-panel]") !== null;
 import {
   addMonths,
   formatDate,
@@ -178,7 +184,7 @@ export function DatePicker({ value, onChange, min, max, required, disabled, plac
       {open &&
         pos &&
         createPortal(
-          <div ref={panelRef} style={{ position: "fixed", top: pos.top, left: pos.left, width: 264 }} className="z-[70] rounded-lg border border-gray-200 bg-white p-3 shadow-lg">
+          <div ref={panelRef} data-date-picker-panel="" style={{ position: "fixed", top: pos.top, left: pos.left, width: 264 }} className="z-[70] rounded-lg border border-gray-200 bg-white p-3 shadow-lg">
             <div className="mb-2 flex items-center gap-1">
               <button type="button" onClick={() => shift(-12)} className="rounded px-1.5 py-1 text-xs text-gray-500 hover:bg-gray-100" aria-label="Previous year">
                 «
