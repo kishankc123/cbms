@@ -32,7 +32,7 @@ import { assessReconciliation } from "@/lib/banking/assess";
 import { todayIso } from "@/lib/calendar";
 import { parseStatementFile } from "@/lib/banking/parse-statement";
 import { buildStatementTemplate } from "@/lib/banking/statement-template";
-import { normalizeStatementRows, type ColumnMapping } from "@/lib/banking/normalize-rows";
+import { guessColumnMapping, normalizeStatementRows, type ColumnMapping, type SkippedStatementRow } from "@/lib/banking/normalize-rows";
 import { findMatchCandidates, type MatchCandidate } from "@/lib/banking/matching";
 import { cashStatus } from "@/lib/ledger/cash-reconcile";
 import { expenseTexts, withExpenseText } from "@/lib/ledger/expense-text";
@@ -403,6 +403,12 @@ export type StatementPreview = {
   sampleRows: string[][];
   totalRows: number;
   suggestedMapping: ColumnMapping | null;
+  /** Where the suggestion came from: a layout saved for this account, a guess from the column names, or nothing. */
+  suggestedFrom: "saved" | "guessed" | null;
+  /** The bank's name (or the account's), for "remember this layout". */
+  bankLabel: string;
+  /** The last day covered by a statement already uploaded for this account, if any. */
+  lastStatementEnd: string | null;
 };
 
 export async function downloadStatementTemplate(): Promise<{ fileName: string; base64: string }> {
@@ -411,7 +417,16 @@ export async function downloadStatementTemplate(): Promise<{ fileName: string; b
   return { fileName: "bank-statement-sample.xlsx", base64: buildStatementTemplate() };
 }
 
-const MAPPING_FIELDS =["date", "description", "debit", "credit", "amount", "reference", "balance"] as const;
+/** Where the last statement uploaded for an account ended, so the upload can say which dates to download next. Null when none is uploaded yet. */
+export async function getLastStatementEnd(bankAccountId: string): Promise<string | null> {
+  const session = await requireTenantSession();
+  if (!can(session, "bank_reconciliation", "view")) throw new Error("Not permitted");
+  const [row] = await db
+    .select({ end: sql<string | null>`max(${bankStatementImports.statementPeriodEnd})::text` })
+    .from(bankStatementImports)
+    .where(and(eq(bankStatementImports.tenantId, session.tenantId), eq(bankStatementImports.bankAccountId, bankAccountId)));
+  return row?.end ?? null;
+}
 
 export async function previewStatementFile(input: { bankAccountId: string; fileName: string; base64: string }): Promise<StatementPreview> {
   const session = await requireTenantSession();
@@ -421,23 +436,38 @@ export async function previewStatementFile(input: { bankAccountId: string; fileN
   if (headers.length === 0) throw new Error("Could not read any columns from this file");
 
   const [bankAccount] = await db
-    .select({ bankName: bankAccounts.bankName })
+    .select({ bankName: bankAccounts.bankName, accountName: bankAccounts.accountName })
     .from(bankAccounts)
     .where(and(eq(bankAccounts.id, input.bankAccountId), eq(bankAccounts.tenantId, session.tenantId)))
     .limit(1);
+  if (!bankAccount) throw new Error("Bank account not found");
 
-  let suggestedMapping: ColumnMapping | null = null;
-  if (bankAccount?.bankName) {
-    const [template] = await db
-      .select()
-      .from(bankStatementTemplates)
-      .where(and(eq(bankStatementTemplates.tenantId, session.tenantId), eq(bankStatementTemplates.bankAccountId, input.bankAccountId)))
-      .orderBy(desc(bankStatementTemplates.createdAt))
-      .limit(1);
-    if (template) suggestedMapping = template.columnMapping as ColumnMapping;
-  }
+  // A layout saved for this account comes first, if its columns are all in this file; otherwise a guess from the column names.
+  const [template] = await db
+    .select()
+    .from(bankStatementTemplates)
+    .where(and(eq(bankStatementTemplates.tenantId, session.tenantId), eq(bankStatementTemplates.bankAccountId, input.bankAccountId)))
+    .orderBy(desc(bankStatementTemplates.createdAt))
+    .limit(1);
+  const saved = template?.columnMapping as ColumnMapping | undefined;
+  const fits = saved && Object.values(saved).every((c) => !c || headers.some((h) => h.trim().toLowerCase() === c.trim().toLowerCase()));
+  const guessed = guessColumnMapping(headers);
+  const suggestedMapping = fits ? saved! : guessed.date || guessed.debit || guessed.credit || guessed.amount ? guessed : null;
 
-  return { headers, sampleRows: rows.slice(0, 10), totalRows: rows.length, suggestedMapping };
+  const [last] = await db
+    .select({ end: sql<string | null>`max(${bankStatementImports.statementPeriodEnd})::text` })
+    .from(bankStatementImports)
+    .where(and(eq(bankStatementImports.tenantId, session.tenantId), eq(bankStatementImports.bankAccountId, input.bankAccountId)));
+
+  return {
+    headers,
+    sampleRows: rows.slice(0, 10),
+    totalRows: rows.length,
+    suggestedMapping,
+    suggestedFrom: fits ? "saved" : suggestedMapping ? "guessed" : null,
+    bankLabel: bankAccount.bankName?.trim() || bankAccount.accountName,
+    lastStatementEnd: last?.end ?? null,
+  };
 }
 
 export type ConfirmImportInput = {
@@ -450,43 +480,88 @@ export type ConfirmImportInput = {
 
 export type ConfirmImportResult = { imported: number; duplicates: number; skipped: number };
 
-export async function confirmStatementImport(input: ConfirmImportInput): Promise<ConfirmImportResult> {
-  const session = await requireTenantSession();
-  if (!can(session, "bank_reconciliation", "create")) throw new Error("Not permitted");
-  if (!input.mapping.date) throw new Error("Map at least the Date column");
+/** What importing a file with this mapping would do: the review step shows it before anything is saved. */
+export type StatementImportReview = {
+  totalRows: number;
+  newLines: number;
+  duplicates: number;
+  skippedRows: SkippedStatementRow[];
+  from: string | null;
+  to: string | null;
+  moneyIn: number;
+  moneyInLines: number;
+  moneyOut: number;
+  moneyOutLines: number;
+  /** Why it can't be imported as it is (every row already imported, or a new line inside a reconciled period); null when it can. */
+  problem: string | null;
+};
+
+// The one set of rules for an upload, used both to review it and to import it, so the review always says what the import will do.
+async function checkStatementImport(tenantId: string, input: Omit<ConfirmImportInput, "saveAsTemplateName">) {
+  if (!input.mapping.date) throw new Error("Choose the column that holds the date");
   if (!input.mapping.debit && !input.mapping.credit && !input.mapping.amount) {
-    throw new Error("Map at least an Amount column, or both Debit and Credit");
+    throw new Error("Choose the money columns: Money in and Money out, or one Amount column");
   }
   const [bank] = await db
     .select({ id: bankAccounts.id })
     .from(bankAccounts)
-    .where(and(eq(bankAccounts.id, input.bankAccountId), eq(bankAccounts.tenantId, session.tenantId)))
+    .where(and(eq(bankAccounts.id, input.bankAccountId), eq(bankAccounts.tenantId, tenantId)))
     .limit(1);
   if (!bank) throw new Error("Bank account not found");
 
   const { headers, rows } = parseStatementFile(input.base64, input.fileName);
-  const { valid, skipped } = normalizeStatementRows(headers, rows, input.mapping);
-  if (valid.length === 0) throw new Error("No valid transaction rows found with this column mapping. Dates must be written dd/mm/yyyy.");
+  const { valid, skippedRows } = normalizeStatementRows(headers, rows, input.mapping);
+  if (valid.length === 0) throw new Error("No row of this file has both a date and an amount in the columns chosen. Check the columns, and that dates are written dd/mm/yyyy.");
 
   const existingHashes = await db
     .select({ hash: bankStatementLines.dedupeHash })
     .from(bankStatementLines)
-    .where(and(eq(bankStatementLines.tenantId, session.tenantId), eq(bankStatementLines.bankAccountId, input.bankAccountId)));
+    .where(and(eq(bankStatementLines.tenantId, tenantId), eq(bankStatementLines.bankAccountId, input.bankAccountId)));
   const existingSet = new Set(existingHashes.map((r) => r.hash));
-
   const newRows = valid.filter((r) => !existingSet.has(r.dedupeHash));
-  const duplicates = valid.length - newRows.length;
-  if (newRows.length === 0) throw new Error("Every row in this file has already been imported for this bank account");
 
-  // New transactions can't appear inside a period that has already been reconciled.
-  const reconciled = await db
-    .select({ start: bankReconciliations.periodStart, end: bankReconciliations.periodEnd })
-    .from(bankReconciliations)
-    .where(and(eq(bankReconciliations.bankAccountId, input.bankAccountId), eq(bankReconciliations.status, "reconciled")));
-  const inLocked = newRows.find((r) => reconciled.some((p) => r.transactionDate >= p.start && r.transactionDate <= p.end));
-  if (inLocked) {
-    throw new Error(`This statement has a new transaction dated ${inLocked.transactionDate}, inside a period that is already reconciled — reopen that reconciliation first`);
+  let problem: string | null = null;
+  if (newRows.length === 0) problem = "Every row in this file has already been imported for this bank account";
+  else {
+    // New transactions can't appear inside a period that has already been reconciled.
+    const reconciled = await db
+      .select({ start: bankReconciliations.periodStart, end: bankReconciliations.periodEnd })
+      .from(bankReconciliations)
+      .where(and(eq(bankReconciliations.tenantId, tenantId), eq(bankReconciliations.bankAccountId, input.bankAccountId), eq(bankReconciliations.status, "reconciled")));
+    const inLocked = newRows.find((r) => reconciled.some((p) => r.transactionDate >= p.start && r.transactionDate <= p.end));
+    if (inLocked) problem = `This statement has a new transaction dated ${inLocked.transactionDate}, inside a period that is already reconciled — reopen that reconciliation first`;
   }
+  return { rows, newRows, duplicates: valid.length - newRows.length, skippedRows, problem };
+}
+
+export async function reviewStatementImport(input: Omit<ConfirmImportInput, "saveAsTemplateName">): Promise<StatementImportReview> {
+  const session = await requireTenantSession();
+  if (!can(session, "bank_reconciliation", "create")) throw new Error("Not permitted");
+  const c = await checkStatementImport(session.tenantId, input);
+  const dates = c.newRows.map((r) => r.transactionDate).sort();
+  const ins = c.newRows.filter((r) => r.amount > 0);
+  const outs = c.newRows.filter((r) => r.amount < 0);
+  const total = (list: typeof ins) => Math.round(list.reduce((s, r) => s + Math.abs(r.amount), 0) * 100) / 100;
+  return {
+    totalRows: c.rows.length,
+    newLines: c.newRows.length,
+    duplicates: c.duplicates,
+    skippedRows: c.skippedRows,
+    from: dates[0] ?? null,
+    to: dates.at(-1) ?? null,
+    moneyIn: total(ins),
+    moneyInLines: ins.length,
+    moneyOut: total(outs),
+    moneyOutLines: outs.length,
+    problem: c.problem,
+  };
+}
+
+export async function confirmStatementImport(input: ConfirmImportInput): Promise<ConfirmImportResult> {
+  const session = await requireTenantSession();
+  if (!can(session, "bank_reconciliation", "create")) throw new Error("Not permitted");
+  const { newRows, duplicates, skippedRows, problem } = await checkStatementImport(session.tenantId, input);
+  if (problem) throw new Error(problem);
 
   // The statement's period is what its transactions cover.
   const dateList = newRows.map((r) => r.transactionDate).sort();
@@ -530,7 +605,7 @@ export async function confirmStatementImport(input: ConfirmImportInput): Promise
   });
 
   revalidatePath("/bank-reconciliation");
-  return { imported: newRows.length, duplicates, skipped };
+  return { imported: newRows.length, duplicates, skipped: skippedRows.length };
 }
 
 /** The statements uploaded for an account, with whether each can be deleted. */
