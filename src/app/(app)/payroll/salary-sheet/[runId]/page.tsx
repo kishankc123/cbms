@@ -289,10 +289,14 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ run
           {lines.length > 0 && (
             <tfoot>
               <tr className="border-t border-gray-200 bg-gray-50 font-medium">
-                <td colSpan={showBenefits ? 14 : 13} className="px-3 py-2 text-right">
-                  Total Net Pay
+                <td colSpan={showBenefits ? 10 : 9} className="px-3 py-2 text-right">
+                  Total
                 </td>
-                <td className="px-3 py-2">{totalNet.toFixed(2)}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{sum((l) => Number(l.grossPay)).toFixed(2)}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{sum((l) => Number(l.employeeRetirement)).toFixed(2)}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{sum((l) => Number(l.tdsAmount)).toFixed(2)}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{sum((l) => Number(l.advanceRecovered)).toFixed(2)}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{totalNet.toFixed(2)}</td>
                 {showAdjusted && <td className="px-3 py-2">{sum(alreadyPaid).toFixed(2)}</td>}
                 {showAdjusted && <td className="px-3 py-2">{sum(toPay).toFixed(2)}</td>}
                 <td className="px-3 py-2 text-ink-2">{totalEmployerRetirement.toFixed(2)}</td>

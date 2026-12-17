@@ -24,7 +24,9 @@ type Line = {
   runningBalance: number;
 };
 
-const isCashOrBank = (a: Account) => /cash|bank/i.test(`${a.subCategory ?? ""} ${a.name}`);
+// Cash is 1000 and the accounts under it, bank is 1010 and the accounts under it: the same rule as the Cash Book, the Bank Book and the dashboard.
+// (Going by the name put customers such as "Cash Sale" here and left out bank accounts named after a person.)
+const isCashOrBank = (a: Account) => /^10(00|10)(\.|$)/.test(a.code);
 const fmt = (n: number) => n.toFixed(2);
 const csvCell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
