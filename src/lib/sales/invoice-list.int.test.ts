@@ -5,8 +5,10 @@ import { accounts, customers, journalEntries, journalLines, salesInvoices } from
 import { createTempOrg } from "@/test/temp-org";
 import { addDays } from "@/lib/calendar";
 import { getInvoiceNumbering } from "./entry-data";
+import { INVOICE_LIST, parseListQuery, type QueryOf } from "@/lib/list-query";
 import { listInvoices } from "./invoice-list";
-import { parseInvoiceListQuery, type InvoiceListQuery } from "./invoice-list-query";
+
+type InvoiceListQuery = QueryOf<typeof INVOICE_LIST>;
 
 // The invoice list reads one page at a time, but its totals, search, filters and order cover every invoice.
 
@@ -22,7 +24,7 @@ let made: Made[];
 const names = ["Cash Sale", "Dj Neer", "KARMA SIR", "100% Juice_Bar"];
 const ids: Record<string, string> = {};
 
-const q = (over: Partial<InvoiceListQuery> = {}): InvoiceListQuery => ({ ...parseInvoiceListQuery({}), size: 25, ...over });
+const q = (over: Partial<InvoiceListQuery> = {}): InvoiceListQuery => ({ ...parseListQuery(INVOICE_LIST, {}), size: 25, ...over });
 const stateOf = (m: Made) => (m.status === "void" || m.status === "paid" ? m.status : m.due && m.due < TODAY ? "overdue" : m.status === "sent" ? "unpaid" : m.status);
 const inYear = (m: Made) => m.date >= year.from && m.date <= year.to;
 const newest = (a: Made, b: Made) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.number < b.number ? 1 : -1);
@@ -112,14 +114,14 @@ describe("the invoice list, a page at a time", () => {
     const big = mine.find((m) => m.total > 5000)!;
     expect(await everyPage(q({ search: big.total.toLocaleString("en-US", { minimumFractionDigits: 2 }) }))).toContain(big.number);
     for (const state of ["paid", "unpaid", "partially_paid", "overdue", "void"] as const) expect(await everyPage(q({ state }))).toEqual(numbers((m) => stateOf(m) === state));
-    expect(await everyPage(q({ customerId: ids["KARMA SIR"], from: "2026-09-01", to: "2026-10-15" }))).toEqual(numbers((m) => m.name === "KARMA SIR" && m.date >= "2026-09-01" && m.date <= "2026-10-15"));
+    expect(await everyPage(q({ pickId: ids["KARMA SIR"], from: "2026-09-01", to: "2026-10-15" }))).toEqual(numbers((m) => m.name === "KARMA SIR" && m.date >= "2026-09-01" && m.date <= "2026-10-15"));
   });
 
   it("sorts across pages, also by mode of payment", async () => {
     const mine = made.filter(inYear);
     const by = async (sort: InvoiceListQuery["sort"], dir: "asc" | "desc") => (await everyPage(q({ sort, dir }))).map((n) => mine.find((m) => m.number === n)!);
     expect((await by("total", "desc")).map((m) => m.total)).toEqual(mine.map((m) => m.total).sort((a, b) => b - a));
-    expect((await by("invoiceNumber", "asc")).map((m) => m.number)).toEqual(mine.map((m) => m.number).sort());
+    expect((await by("number", "asc")).map((m) => m.number)).toEqual(mine.map((m) => m.number).sort());
     const label = (m: Made) => (m.status === "void" ? "Void" : (m.mode ?? "Unpaid"));
     const modes = (await by("mode", "asc")).map(label);
     expect(modes).toHaveLength(mine.length);

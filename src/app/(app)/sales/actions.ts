@@ -241,11 +241,12 @@ export type SingleInvoiceEditLine = {
   projectId?: string | null;
 };
 
-/** The customers, items and accounts the invoice form offers, read when an invoice is opened for editing. */
-export async function getSalesFormOptions() {
+/** The invoice, and the customers, items and accounts its form offers, read side by side in one request when it is opened for editing. */
+export async function openSalesInvoiceForEdit(invoiceId: string) {
   const session = await requireTenantSession();
-  if (!can(session, "sales", "view")) throw new Error("You do not have permission to view sales");
-  return getSalesFormData(session.tenantId);
+  if (!can(session, "sales", "edit")) throw new Error("Not permitted");
+  const [invoice, options] = await Promise.all([getSalesInvoiceForEdit(invoiceId), getSalesFormData(session.tenantId)]);
+  return { invoice, options };
 }
 
 /** The revenue accounts an invoice can be booked to (lowest level only), for the pickers on the invoice forms. */

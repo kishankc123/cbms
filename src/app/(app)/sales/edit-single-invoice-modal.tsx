@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getSalesFormOptions, getSalesInvoiceForEdit, type SingleInvoiceEditData } from "./actions";
+import { openSalesInvoiceForEdit, type SingleInvoiceEditData } from "./actions";
 import { SingleInvoiceForm } from "./single-invoice-form";
 import type { SalesFormData } from "@/lib/sales/entry-data";
 
@@ -17,9 +17,9 @@ export function EditSingleInvoiceModal({
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([getSalesInvoiceForEdit(invoiceId), getSalesFormOptions()])
-      .then(([invoice, options]) => {
-        if (!cancelled) setData({ invoice, options });
+    openSalesInvoiceForEdit(invoiceId)
+      .then((d) => {
+        if (!cancelled) setData(d);
       })
       .catch((e) => {
         if (!cancelled) setLoadError(e instanceof Error ? e.message : "Failed to load invoice");

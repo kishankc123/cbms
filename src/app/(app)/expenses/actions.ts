@@ -38,6 +38,9 @@ import {
 } from "@/lib/expenses/expense-records";
 
 import { todayIso } from "@/lib/calendar";
+import { allExpenses, type ExpenseRow } from "@/lib/expenses/expense-list";
+import { EXPENSE_LIST, parseListQuery, type ListParams } from "@/lib/list-query";
+import { getListView } from "@/lib/list-view";
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export type { ExpenseTaxTreatment, ExpensePaymentLine, ExpenseBillType, ExpenseInput } from "@/lib/expenses/expense-records";
@@ -378,6 +381,13 @@ export async function voidExpense(formData: FormData) {
 
 // A starting suggestion only, shown before the expense date is finalized — the accountant can always change the
 // VAT/TDS amount by hand, so this is not the source of what actually gets posted.
+/** Every expense the list is showing, on all its pages and in its order, for the export. Takes the list's address. */
+export async function getExpensesForExport(params: ListParams): Promise<ExpenseRow[]> {
+  const session = await requireTenantSession();
+  if (!can(session, "expenses", "view")) throw new Error("Not permitted");
+  return allExpenses(session.tenantId, parseListQuery(EXPENSE_LIST, params), (await getListView(session)).view);
+}
+
 export async function getExpenseTaxDefaults() {
   const session = await requireTenantSession();
   if (!can(session, "expenses", "view")) throw new Error("Not permitted");

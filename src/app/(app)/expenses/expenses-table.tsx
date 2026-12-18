@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Download, Plus, Receipt } from "lucide-react";
-import { voidExpense, getExpenseDetail, getExpenseForEdit, type ExpenseEditData } from "./actions";
+import { voidExpense, getExpenseDetail, getExpenseForEdit, getExpensesForExport, type ExpenseEditData } from "./actions";
 import { DocumentDetailDialog } from "@/components/document-detail-dialog";
 import type { DocumentDetailView } from "@/lib/ledger/document-detail";
 import { getReconciledWarningAction } from "../suppliers/reconcile/status-actions";
@@ -19,34 +19,22 @@ import { DateDisplayControl, useDateDisplay } from "@/components/calendar/report
 import { exportDateColumns, exportDateHeaders, formatDate, todayIso, type DateDisplayMode } from "@/lib/calendar";
 import { Button } from "@/components/ui/button";
 import { controlClass, Select } from "@/components/ui/field";
-import { Amount, DataTable, RowActions, SortableTh, Td, Th, Tr } from "@/components/ui/data-table";
+import { Amount, RowActions, SortableTh, Td, Th, Tr } from "@/components/ui/data-table";
 import { FilterBar, SearchInput } from "@/components/ui/filters";
 import { StatStrip } from "@/components/ui/stat-strip";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { PagedList } from "@/components/ui/paged-list";
+import { useListQuery } from "@/components/ui/use-list-query";
+import { EXPENSE_LIST, listParams, type QueryOf } from "@/lib/list-query";
+import type { ExpenseList, ExpenseRow } from "@/lib/expenses/expense-list";
 
 type Vendor = { id: string; name: string };
 type CategoryAccount = { id: string; code: string; name: string; tdsHeadKey?: string | null };
 type CashBankGroup = { id: string; code: string; name: string; children: { id: string; code: string; name: string }[] };
 
-type ExpenseRow = {
-  id: string;
-  expenseNumber: string;
-  expenseDate: string;
-  payee: string;
-  vendorId: string | null;
-  category: string;
-  categoryAccountId: string;
-  description: string;
-  subtotal: number;
-  tax: number;
-  total: number;
-  amountPayable: number;
-  amountPaid: number;
-  status: string;
-  dueDate: string | null;
-};
+type Query = QueryOf<typeof EXPENSE_LIST>;
 
 const STATUS_OPTIONS = [
   { value: "", label: "All statuses" },
@@ -59,9 +47,9 @@ const STATUS_OPTIONS = [
 const fmt = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2 });
 
 // How the expense was paid: the mode of each payment (Cash, Fonepay, ...). A void expense says so; one with nothing paid yet says Unpaid.
-function paidBy(e: ExpenseRow, modes: string[] | undefined) {
+function paidBy(e: ExpenseRow) {
   if (e.status === "void") return "Void";
-  return modes && modes.length > 0 ? modes.join(", ") : "Unpaid";
+  return e.modes.length > 0 ? e.modes.join(", ") : "Unpaid";
 }
 
 // The status badge: what is owed and whether it is late.
@@ -72,12 +60,11 @@ function badgeOf(e: ExpenseRow, today: string): { tone: StatusTone; label: strin
   return e.status === "partially_paid" ? { tone: "pending", label: "Partially paid" } : { tone: "action", label: "Unpaid" };
 }
 
-type SortKey = "number" | "date" | "category" | "net" | "total";
-type SortDir = "asc" | "desc";
-
+/** One page of the expenses. What is shown (month, search, filters, order, page) is kept in the address and read by the server. */
 export function ExpensesTable({
-  paymentModes,
-  expenses,
+  list,
+  query,
+  allYears,
   vendors,
   categoryAccounts,
   cashBankAccounts,
@@ -86,9 +73,11 @@ export function ExpensesTable({
   onNew,
   onNewClose,
 }: {
-  expenses: ExpenseRow[];
+  list: ExpenseList;
+  query: Query;
+  /** Every fiscal year is being shown. */
+  allYears: boolean;
   vendors: Vendor[];
-  paymentModes: Record<string, string[]>;
   categoryAccounts: CategoryAccount[];
   cashBankAccounts: CashBankGroup[];
   vatRate: number;
@@ -121,81 +110,20 @@ export function ExpensesTable({
     setDetail(null);
   }
 
-  const [search, setSearch] = useState("");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  // Sorted by expense number to begin with; a click on a heading sorts by it, a second click reverses.
-  const [sortKey, setSortKey] = useState<SortKey>("number");
-  const [sortDir, setSortDir] = useState<SortDir>("asc");
-
+  const { q, show, navigating, search, typeSearch, filtering, clearFilters, toggleSort, dirOf } = useListQuery(EXPENSE_LIST, query);
   const today = useMemo(() => todayIso(), []);
-  const filtering = Boolean(search || dateFrom || dateTo || categoryFilter || statusFilter);
+  const [exporting, setExporting] = useState(false);
 
-  const summary = useMemo(() => {
-    const active = expenses.filter((e) => e.status !== "void");
-    const total = active.reduce((s, e) => s + e.total, 0);
-    const paid = active.filter((e) => e.status === "paid").reduce((s, e) => s + e.total, 0);
-    const outstanding = active.filter((e) => e.status !== "paid");
-    const unpaid = outstanding.reduce((s, e) => s + (e.amountPayable - e.amountPaid), 0);
-    const overdue = outstanding
-      .filter((e) => e.dueDate && e.dueDate < today)
-      .reduce((s, e) => s + (e.amountPayable - e.amountPaid), 0);
-    return { total, paid, unpaid, overdue };
-  }, [expenses, today]);
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return expenses.filter((e) => {
-      if (q && !e.payee.toLowerCase().includes(q) && !e.expenseNumber.toLowerCase().includes(q)) return false;
-      if (dateFrom && e.expenseDate < dateFrom) return false;
-      if (dateTo && e.expenseDate > dateTo) return false;
-      if (categoryFilter && e.categoryAccountId !== categoryFilter) return false;
-      if (statusFilter && e.status !== statusFilter) return false;
-      return true;
-    });
-  }, [expenses, search, dateFrom, dateTo, categoryFilter, statusFilter]);
-
-  const sorted = useMemo(() => {
-    const dir = sortDir === "asc" ? 1 : -1;
-    return [...filtered].sort((a, b) => {
-      let cmp: number;
-      switch (sortKey) {
-        case "date":
-          cmp = a.expenseDate < b.expenseDate ? -1 : a.expenseDate > b.expenseDate ? 1 : 0;
-          break;
-        case "category":
-          cmp = a.category.localeCompare(b.category, undefined, { numeric: true });
-          break;
-        case "net":
-          cmp = a.subtotal - b.subtotal;
-          break;
-        case "total":
-          cmp = a.total - b.total;
-          break;
-        default:
-          cmp = a.expenseNumber.localeCompare(b.expenseNumber, undefined, { numeric: true });
-      }
-      // Equal values fall back to the expense number, so the order never jumps about.
-      return (cmp || a.expenseNumber.localeCompare(b.expenseNumber, undefined, { numeric: true })) * dir;
-    });
-  }, [filtered, sortKey, sortDir]);
-
-  function toggleSort(key: SortKey) {
-    if (sortKey !== key) {
-      setSortKey(key);
-      setSortDir("asc");
-    } else setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-  }
-  const dirOf = (key: SortKey) => (sortKey === key ? sortDir : null);
-
-  function clearFilters() {
-    setSearch("");
-    setDateFrom("");
-    setDateTo("");
-    setCategoryFilter("");
-    setStatusFilter("");
+  // The export holds every expense that matches, not only the page shown.
+  async function exportAll() {
+    setExporting(true);
+    try {
+      exportCsv(await getExpensesForExport(Object.fromEntries(listParams(EXPENSE_LIST, q))), exportDates);
+    } catch (e) {
+      report(e instanceof Error ? e.message : "Could not export the expenses", null);
+    } finally {
+      setExporting(false);
+    }
   }
 
   async function openEdit(id: string) {
@@ -232,6 +160,8 @@ export function ExpensesTable({
     );
   }
 
+  const { summary } = list;
+
   return (
     <div className="space-y-4">
       <StatStrip
@@ -243,15 +173,15 @@ export function ExpensesTable({
         ]}
       />
 
-      <FilterBar className="!mb-0">
-        <SearchInput value={search} onChange={setSearch} placeholder="Search supplier or expense #" />
+      <FilterBar>
+        <SearchInput value={search} onChange={typeSearch} placeholder="Search supplier or expense #" />
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-ink-2">From</span>
-          <DatePicker value={dateFrom} onChange={setDateFrom} className={`${controlClass} w-40`} />
+          <DatePicker value={q.from} onChange={(from) => show({ from })} className={`${controlClass} w-40`} />
           <span className="text-xs text-ink-2">To</span>
-          <DatePicker value={dateTo} onChange={setDateTo} className={`${controlClass} w-40`} />
+          <DatePicker value={q.to} onChange={(to) => show({ to })} className={`${controlClass} w-40`} />
         </div>
-        <Select aria-label="Category" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="w-44">
+        <Select aria-label="Category" value={q.pickId} onChange={(e) => show({ pickId: e.target.value })} className="w-44">
           <option value="">All categories</option>
           {categoryAccounts.map((a) => (
             <option key={a.id} value={a.id}>
@@ -259,7 +189,7 @@ export function ExpensesTable({
             </option>
           ))}
         </Select>
-        <Select aria-label="Status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-36">
+        <Select aria-label="Status" value={q.state} onChange={(e) => show({ state: e.target.value as Query["state"] })} className="w-36">
           {STATUS_OPTIONS.map((s) => (
             <option key={s.value} value={s.value}>
               {s.label}
@@ -273,13 +203,29 @@ export function ExpensesTable({
         )}
         <div className="ml-auto flex items-center gap-2">
           <DateDisplayControl label="Export dates" value={exportDates} onChange={setExportDates} />
-          <Button icon={<Download size={14} />} onClick={() => exportCsv(sorted, exportDates, paymentModes)}>
-            Export
+          <Button icon={<Download size={14} />} disabled={exporting || list.matching === 0} onClick={() => void exportAll()}>
+            {exporting ? "Exporting…" : "Export"}
           </Button>
         </div>
       </FilterBar>
 
-      <DataTable stickyHeader>
+      <PagedList
+        list={list}
+        size={query.size}
+        month={q.month}
+        allYears={allYears}
+        navigating={navigating}
+        one="expense"
+        many="expenses"
+        onChange={show}
+        empty={
+          list.year.count === 0 ? (
+            <EmptyState icon={Receipt} title="No expenses yet" description="Record what the business spends and it will be listed here." action={<Button variant="primary" icon={<Plus size={14} />} onClick={onNew}>New expense</Button>} />
+          ) : (
+            <EmptyState icon={Receipt} title="No expenses match" description="Try a different search, or clear the filters." action={<Button onClick={clearFilters}>Clear filters</Button>} />
+          )
+        }
+      >
         <thead>
           <Tr className="hover:bg-transparent">
             <SortableTh direction={dirOf("number")} onSort={() => toggleSort("number")}>
@@ -306,9 +252,8 @@ export function ExpensesTable({
           </Tr>
         </thead>
         <tbody>
-          {sorted.map((e) => {
+          {list.rows.map((e) => {
             const badge = badgeOf(e, today);
-            const modes = paymentModes[e.id];
             return (
               <Tr key={e.id} clickable selected={viewingRow?.id === e.id} onClick={() => void openView(e)}>
                 <Td className="font-mono text-xs">{e.expenseNumber}</Td>
@@ -327,7 +272,7 @@ export function ExpensesTable({
                 <Td numeric className="font-medium">
                   <Amount value={e.total} />
                 </Td>
-                <Td className="text-ink-2">{e.status !== "void" && modes?.length ? modes.join(", ") : "—"}</Td>
+                <Td className="text-ink-2">{e.status !== "void" && e.modes.length ? e.modes.join(", ") : "—"}</Td>
                 <Td>
                   <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
                 </Td>
@@ -349,13 +294,7 @@ export function ExpensesTable({
             );
           })}
         </tbody>
-      </DataTable>
-      {sorted.length === 0 &&
-        (expenses.length === 0 ? (
-          <EmptyState icon={Receipt} title="No expenses yet" description="Record what the business spends and it will be listed here." action={<Button variant="primary" icon={<Plus size={14} />} onClick={onNew}>New expense</Button>} />
-        ) : (
-          <EmptyState icon={Receipt} title="No expenses match" description="Try a different search, or clear the filters." action={<Button onClick={clearFilters}>Clear filters</Button>} />
-        ))}
+      </PagedList>
 
       {newOpen && <ExpenseFormModal vendors={vendors} categoryAccounts={categoryAccounts} cashBankAccounts={cashBankAccounts} vatRate={vatRate} onClose={onNewClose} />}
 
@@ -385,10 +324,10 @@ function toInitial(data: ExpenseEditData): InitialExpense {
   return { ...data };
 }
 
-function exportCsv(rows: ExpenseRow[], dateMode: DateDisplayMode, paymentModes: Record<string, string[]>) {
+function exportCsv(rows: ExpenseRow[], dateMode: DateDisplayMode) {
   const header = ["Expense #", ...exportDateHeaders(dateMode), "Supplier", "Category", "Description", "Net amount", "Tax", "Total", "Mode of payment", "Status"];
   const lines = rows.map((e) =>
-    [e.expenseNumber, ...exportDateColumns(dateMode, e.expenseDate), e.payee, e.category, e.description, e.subtotal, e.tax, e.total, paidBy(e, paymentModes[e.id]), e.status]
+    [e.expenseNumber, ...exportDateColumns(dateMode, e.expenseDate), e.payee, e.category, e.description, e.subtotal, e.tax, e.total, paidBy(e), e.status]
       .map((v) => `"${String(v).replace(/"/g, '""')}"`)
       .join(",")
   );

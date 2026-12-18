@@ -28,6 +28,7 @@ import { assertTrackingOn, getTrackInventory } from "@/lib/inventory/stock";
 import { isSourceReconciled, reverseReclassForSource, supplierPayableAccountIds } from "@/lib/ledger/reclass";
 import { changeReconciledPurchaseBill, type ReconciledBillEdit } from "@/lib/purchases/reconciled-bill";
 import { getOrCreatePendingPurchasesAccount } from "@/lib/ledger/purchases-accounts";
+import { getConsumableFormData, getStockableFormData } from "@/lib/purchases/form-data";
 import { movePendingToGroups, type MoveResult } from "@/lib/purchases/pending-to-groups";
 import {
   billLineItems,
@@ -246,6 +247,29 @@ export async function getCashPurchaseForEdit(billId: string): Promise<CashPurcha
 }
 
 /** The details of one bill for the pop-up on its row, with what this person may do with it. */
+/** What the window that records waiting bills as purchases offers: the suppliers and their groups. */
+export async function getStockableFormOptions() {
+  const session = await requireTenantSession();
+  if (!can(session, "purchases", "edit")) throw new Error("Not permitted");
+  return getStockableFormData(session.tenantId);
+}
+
+// Opening a bill for editing reads the bill and the form's choices side by side in one request: the browser sends requests like
+// these one after the other, so asking for them separately would take twice as long.
+export async function openCashPurchaseForEdit(billId: string) {
+  const session = await requireTenantSession();
+  if (!can(session, "purchases", "edit")) throw new Error("Not permitted");
+  const [bill, options] = await Promise.all([getCashPurchaseForEdit(billId), getConsumableFormData(session.tenantId)]);
+  return { bill, options };
+}
+
+export async function openPurchaseInvoiceForEdit(billId: string) {
+  const session = await requireTenantSession();
+  if (!can(session, "purchases", "edit")) throw new Error("Not permitted");
+  const [bill, options] = await Promise.all([getPurchaseInvoiceForEdit(billId), getStockableFormData(session.tenantId)]);
+  return { bill, options };
+}
+
 export async function getBillDetail(billId: string): Promise<DocumentDetailView> {
   const session = await requireTenantSession();
   if (!can(session, "purchases", "view")) throw new Error("Not permitted");

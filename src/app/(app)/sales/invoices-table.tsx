@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Receipt } from "lucide-react";
 import { getInvoiceDetail, voidInvoice } from "./actions";
@@ -16,15 +16,16 @@ import { DatePicker } from "@/components/calendar/date-picker";
 import { todayIso } from "@/lib/calendar";
 import { Button } from "@/components/ui/button";
 import { controlClass, Select } from "@/components/ui/field";
-import { Amount, DataTable, RowActions, SortableTh, Td, Th, Tr } from "@/components/ui/data-table";
+import { Amount, RowActions, SortableTh, Td, Th, Tr } from "@/components/ui/data-table";
 import { FilterBar, SearchInput } from "@/components/ui/filters";
 import { StatStrip } from "@/components/ui/stat-strip";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
-import { MonthStrip } from "@/components/ui/month-strip";
-import { Pager } from "@/components/ui/pager";
+import { PagedList } from "@/components/ui/paged-list";
+import { useListQuery } from "@/components/ui/use-list-query";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { changeInvoiceQuery, invoiceListParams, type InvoiceListQuery, type InvoiceSort, type InvoiceState } from "@/lib/sales/invoice-list-query";
+import { INVOICE_LIST, type QueryOf } from "@/lib/list-query";
+import type { PaidState } from "@/lib/list-scope";
 import type { InvoiceList, InvoiceRow } from "@/lib/sales/invoice-list";
 
 type Customer = { id: string; name: string };
@@ -37,7 +38,7 @@ const STATUS_OPTIONS = [
   { value: "void", label: "Void" },
 ];
 
-const BADGE: Record<InvoiceState, { tone: StatusTone; label: string }> = {
+const BADGE: Record<PaidState, { tone: StatusTone; label: string }> = {
   void: { tone: "neutral", label: "Void" },
   paid: { tone: "success", label: "Paid" },
   overdue: { tone: "critical", label: "Overdue" },
@@ -48,12 +49,8 @@ const BADGE: Record<InvoiceState, { tone: StatusTone; label: string }> = {
 const fmt = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2 });
 
 /** One page of the invoices. What is shown (month, search, filters, order, page) is kept in the address and read by the server. */
-export function InvoicesTable({ list, query, customers, allYears }: { list: InvoiceList; query: InvoiceListQuery; customers: Customer[]; /** Every fiscal year is being shown. */ allYears: boolean }) {
-  const [navigating, startNavigation] = useTransition();
-  // Shows the new choice at once, while its rows are on the way.
-  const [q, setQ] = useOptimistic(query);
-  const [search, setSearch] = useState(query.search);
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+export function InvoicesTable({ list, query, customers, allYears }: { list: InvoiceList; query: QueryOf<typeof INVOICE_LIST>; customers: Customer[]; /** Every fiscal year is being shown. */ allYears: boolean }) {
+  const { q, show, navigating, search, typeSearch, filtering, clearFilters, toggleSort, dirOf } = useListQuery(INVOICE_LIST, query);
   const [editingId, setEditingId] = useState<string | null>(null);
   // The details pop-up of a row (double-tap, double-click or swipe), and the payment form opened from it.
   const [detail, setDetail] = useState<DocumentDetailView | null>(null);
@@ -61,36 +58,6 @@ export function InvoicesTable({ list, query, customers, allYears }: { list: Invo
   const router = useRouter();
   const ask = useConfirm();
   const { report, dialog } = useProblem();
-  const filtering = Boolean(q.search || q.from || q.to || q.customerId || q.state);
-
-  function show(change: Partial<InvoiceListQuery>, replace = false) {
-    const next = changeInvoiceQuery(q, change);
-    const url = `/sales?${invoiceListParams(next)}`;
-    startNavigation(() => {
-      setQ(next);
-      if (replace) router.replace(url, { scroll: false });
-      else router.push(url, { scroll: false });
-    });
-  }
-  const showRef = useRef(show);
-  useEffect(() => {
-    showRef.current = show;
-  });
-  useEffect(() => {
-    // The Back button changes the address under the search box.
-    const onBack = () => setSearch(new URLSearchParams(window.location.search).get("q") ?? "");
-    window.addEventListener("popstate", onBack);
-    return () => {
-      window.removeEventListener("popstate", onBack);
-      clearTimeout(searchTimer.current);
-    };
-  }, []);
-
-  function typeSearch(value: string) {
-    setSearch(value);
-    clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => showRef.current({ search: value.trim() }, true), 300);
-  }
 
   async function voidRow(invoice: Pick<InvoiceRow, "id" | "invoiceNumber">) {
     if (!(await ask(`Void invoice ${invoice.invoiceNumber}?`, { danger: true, confirmLabel: "Void" }))) return;
@@ -122,19 +89,7 @@ export function InvoicesTable({ list, query, customers, allYears }: { list: Invo
     }
   }
 
-  function toggleSort(key: InvoiceSort) {
-    show({ sort: key, dir: q.sort === key && q.dir === "asc" ? "desc" : "asc" });
-  }
-  const dirOf = (key: InvoiceSort) => (q.sort === key ? q.dir : null);
-
-  function clearFilters() {
-    clearTimeout(searchTimer.current);
-    setSearch("");
-    show({ search: "", from: "", to: "", customerId: "", state: "" });
-  }
-
   const { summary } = list;
-  const pickedMonth = list.months.find((m) => m.key === list.month);
 
   return (
     <div className="space-y-4">
@@ -155,7 +110,7 @@ export function InvoicesTable({ list, query, customers, allYears }: { list: Invo
           <span className="text-xs text-ink-2">To</span>
           <DatePicker value={q.to} onChange={(to) => show({ to })} className={`${controlClass} w-40`} />
         </div>
-        <Select aria-label="Customer" value={q.customerId} onChange={(e) => show({ customerId: e.target.value })} className="w-44">
+        <Select aria-label="Customer" value={q.pickId} onChange={(e) => show({ pickId: e.target.value })} className="w-44">
           <option value="">All customers</option>
           {customers.map((c) => (
             <option key={c.id} value={c.id}>
@@ -163,7 +118,7 @@ export function InvoicesTable({ list, query, customers, allYears }: { list: Invo
             </option>
           ))}
         </Select>
-        <Select aria-label="Status" value={q.state} onChange={(e) => show({ state: e.target.value as InvoiceState | "" })} className="w-36">
+        <Select aria-label="Status" value={q.state} onChange={(e) => show({ state: e.target.value as PaidState | "" })} className="w-36">
           {STATUS_OPTIONS.map((s) => (
             <option key={s.value} value={s.value}>
               {s.label}
@@ -177,20 +132,32 @@ export function InvoicesTable({ list, query, customers, allYears }: { list: Invo
         )}
       </FilterBar>
 
-      <div className="rounded-lg border border-line">
-        {list.year.count > 0 && <MonthStrip allLabel={allYears ? "All years" : "All year"} all={list.year} months={list.months} value={q.month} onChange={(month) => show({ month })} />}
-      <div aria-busy={navigating} className={navigating ? "opacity-60 transition-opacity delay-150" : ""}>
-      {/* A new page starts at its top, not where the last one was scrolled to. */}
-      <DataTable key={`${list.month}:${list.page}:${query.size}`} stickyHeader>
+      <PagedList
+        list={list}
+        size={query.size}
+        month={q.month}
+        allYears={allYears}
+        navigating={navigating}
+        one="invoice"
+        many="invoices"
+        onChange={show}
+        empty={
+          list.year.count === 0 ? (
+            <EmptyState icon={Receipt} title="No invoices yet" description="Record a sale from the Add new tab and its invoice will be listed here." />
+          ) : (
+            <EmptyState icon={Receipt} title="No invoices match" description="Try a different search, or clear the filters." action={<Button onClick={clearFilters}>Clear filters</Button>} />
+          )
+        }
+      >
         <thead>
           <Tr className="hover:bg-transparent">
             <SortableTh direction={dirOf("date")} onSort={() => toggleSort("date")}>
               Date
             </SortableTh>
-            <SortableTh direction={dirOf("invoiceNumber")} onSort={() => toggleSort("invoiceNumber")}>
+            <SortableTh direction={dirOf("number")} onSort={() => toggleSort("number")}>
               Invoice #
             </SortableTh>
-            <SortableTh direction={dirOf("customer")} onSort={() => toggleSort("customer")}>
+            <SortableTh direction={dirOf("party")} onSort={() => toggleSort("party")}>
               Customer
             </SortableTh>
             <SortableTh align="right" direction={dirOf("total")} onSort={() => toggleSort("total")}>
@@ -235,20 +202,7 @@ export function InvoicesTable({ list, query, customers, allYears }: { list: Invo
             );
           })}
         </tbody>
-      </DataTable>
-      {list.matching === 0 &&
-        (list.year.count === 0 ? (
-          <EmptyState icon={Receipt} title="No invoices yet" description="Record a sale from the Add new tab and its invoice will be listed here." />
-        ) : (
-          <EmptyState icon={Receipt} title="No invoices match" description="Try a different search, or clear the filters." action={<Button onClick={clearFilters}>Clear filters</Button>} />
-        ))}
-      </div>
-        {list.matching > 0 && (
-          <div className="sticky bottom-0 z-10 rounded-b-lg border-t border-line bg-surface">
-            <Pager page={list.page} size={query.size} total={list.matching} one="invoice" many="invoices" suffix={pickedMonth ? `in ${pickedMonth.label}` : ""} onPage={(page) => show({ page })} onSize={(size) => show({ size })} />
-          </div>
-        )}
-      </div>
+      </PagedList>
 
       {editingId && <EditSingleInvoiceModal invoiceId={editingId} onClose={() => setEditingId(null)} />}
       {detail && (() => {

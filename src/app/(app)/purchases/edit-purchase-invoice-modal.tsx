@@ -1,42 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getPurchaseInvoiceForEdit, type PurchaseInvoiceEditData } from "./actions";
+import { openPurchaseInvoiceForEdit, type PurchaseInvoiceEditData } from "./actions";
 import { PurchaseInvoiceForm } from "./purchase-invoice-form";
-import type { PurchaseGroups } from "@/lib/ledger/cost-groups";
+import type { StockableFormData } from "@/lib/purchases/form-data";
 import { isItemPurchase } from "@/lib/inventory/record-method";
 
-type Vendor = { id: string; name: string };
-type Item = { id: string; name: string; purchasePrice: string };
-type CashBankGroup = { id: string; code: string; name: string; children: { id: string; code: string; name: string }[] };
-
-export function EditPurchaseInvoiceModal({
-  billId,
-  vendors,
-  items,
-  groups,
-  suggestions,
-  cashBankAccounts,
-  vatRate,
-  onClose,
-}: {
-  billId: string;
-  vendors: Vendor[];
-  items: Item[];
-  groups: PurchaseGroups;
-  suggestions: Item[];
-  cashBankAccounts: CashBankGroup[];
-  vatRate: number;
-  onClose: () => void;
-}) {
+export function EditPurchaseInvoiceModal({ billId, onClose }: { billId: string; onClose: () => void }) {
   const [data, setData] = useState<PurchaseInvoiceEditData | null>(null);
+  const [options, setOptions] = useState<StockableFormData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    getPurchaseInvoiceForEdit(billId)
-      .then((d) => {
-        if (!cancelled) setData(d);
+    openPurchaseInvoiceForEdit(billId)
+      .then(({ bill, options: choices }) => {
+        if (cancelled) return;
+        setData(bill);
+        setOptions(choices);
       })
       .catch((e) => {
         if (!cancelled) setLoadError(e instanceof Error ? e.message : "Failed to load invoice");
@@ -61,16 +42,16 @@ export function EditPurchaseInvoiceModal({
         {loadError && <p className="text-sm text-red-600">{loadError}</p>}
         {!data && !loadError && <p className="text-sm text-gray-500">Loading...</p>}
 
-        {data && (
+        {data && options && (
           <PurchaseInvoiceForm
-            vendors={vendors}
-            items={items}
+            vendors={options.vendors}
+            items={options.items}
             // The bill is edited the way it was saved, whatever Track COGS says now.
             typed={!isItemPurchase(data)}
-            groups={groups}
-            suggestions={suggestions}
-            cashBankAccounts={cashBankAccounts}
-            vatRate={vatRate}
+            groups={options.groups}
+            suggestions={options.suggestions}
+            cashBankAccounts={options.cashBankAccounts}
+            vatRate={options.vatRate}
             initial={{
               billId: data.billId,
               invoiceNumber: data.invoiceNumber,

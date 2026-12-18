@@ -1,41 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getCashPurchaseForEdit, type CashPurchaseEditData } from "./actions";
+import { openCashPurchaseForEdit, type CashPurchaseEditData } from "./actions";
 import { ConsumablePurchaseForm } from "./consumable-purchase-form";
-
-type Vendor = { id: string; name: string };
-type Account = { id: string; code: string; name: string };
-type CashBankGroup = { id: string; code: string; name: string; children: { id: string; code: string; name: string }[] };
+import type { ConsumableFormData } from "@/lib/purchases/form-data";
 
 // Editing a consumable bill uses the same form as adding one, filled in with the bill.
-export function EditCashBillModal({
-  billId,
-  vendors,
-  categoryAccounts,
-  cashBankAccounts,
-  vendorBalances,
-  vatRate,
-  stockItemNames,
-  onClose,
-}: {
-  billId: string;
-  vendors: Vendor[];
-  categoryAccounts: Account[];
-  cashBankAccounts: CashBankGroup[];
-  vendorBalances: Record<string, number>;
-  vatRate: number;
-  stockItemNames: string[];
-  onClose: () => void;
-}) {
+export function EditCashBillModal({ billId, onClose }: { billId: string; onClose: () => void }) {
   const [data, setData] = useState<CashPurchaseEditData | null>(null);
+  const [options, setOptions] = useState<ConsumableFormData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    getCashPurchaseForEdit(billId)
-      .then((d) => {
-        if (!cancelled) setData(d);
+    openCashPurchaseForEdit(billId)
+      .then(({ bill, options: choices }) => {
+        if (cancelled) return;
+        setData(bill);
+        setOptions(choices);
       })
       .catch((e) => {
         if (!cancelled) setLoadError(e instanceof Error ? e.message : "Failed to load bill");
@@ -60,14 +42,14 @@ export function EditCashBillModal({
         {loadError && <p className="text-sm text-red-600">{loadError}</p>}
         {!data && !loadError && <p className="text-sm text-gray-500">Loading...</p>}
 
-        {data && (
+        {data && options && (
           <ConsumablePurchaseForm
-            vendors={vendors}
-            categoryAccounts={categoryAccounts}
-            cashBankAccounts={cashBankAccounts}
-            vendorBalances={vendorBalances}
-            vatRate={vatRate}
-            stockItemNames={stockItemNames}
+            vendors={options.vendors}
+            categoryAccounts={options.editCategoryAccounts}
+            cashBankAccounts={options.cashBankAccounts}
+            vendorBalances={options.vendorBalances}
+            vatRate={options.vatRate}
+            stockItemNames={options.stockItemNames}
             initial={{
               billId: data.billId,
               billNumber: data.billNumber,

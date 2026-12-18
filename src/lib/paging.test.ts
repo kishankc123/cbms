@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { monthTotals, shortAmount } from "./month-totals";
 import { pageNumbers, pageSizeOf } from "./paging";
-import { changeInvoiceQuery, invoiceListParams, parseInvoiceListQuery } from "./sales/invoice-list-query";
+import { changeListQuery, EXPENSE_LIST, INVOICE_LIST, listParams, parseListQuery } from "./list-query";
 
 describe("paging", () => {
   it("shows the first, last and nearby pages", () => {
@@ -29,22 +29,27 @@ describe("months of a list", () => {
   });
 });
 
-describe("the invoice list's address", () => {
-  const blank = parseInvoiceListQuery({});
+describe("a list's address", () => {
+  const blank = parseListQuery(INVOICE_LIST, {});
   it("leaves out what makes no sense", () => {
-    expect(parseInvoiceListQuery({ month: "junk", customer: "1; drop", status: "nope", sort: "x", page: "-3", size: "7", from: "2026-13-01" })).toEqual(blank);
+    expect(parseListQuery(INVOICE_LIST, { month: "junk", customer: "1; drop", status: "nope", sort: "x", page: "-3", size: "7", from: "2026-13-01" })).toEqual(blank);
   });
   it("reads back what it writes", () => {
     const q = { ...blank, month: "2026-11-17", search: "Dj & co", state: "unpaid" as const, sort: "total" as const, dir: "desc" as const, page: 3, size: 100 };
-    expect(parseInvoiceListQuery(Object.fromEntries(invoiceListParams(q)))).toEqual(q);
+    expect(parseListQuery(INVOICE_LIST, Object.fromEntries(listParams(INVOICE_LIST, q)))).toEqual(q);
+  });
+  it("knows only the orders and statuses of its own list", () => {
+    const params = { category: "0b0f5c1e-0000-4000-8000-000000000001", status: "overdue", sort: "net" };
+    expect(parseListQuery(EXPENSE_LIST, params)).toMatchObject({ pickId: params.category, state: "", sort: "net" });
+    expect(parseListQuery(INVOICE_LIST, params)).toMatchObject({ pickId: "", state: "overdue", sort: null });
   });
   it("goes back to page 1 on any change but the page, and keeps months, dates and a new search from fighting", () => {
     const q = { ...blank, month: "2026-11-17", page: 4 };
-    expect(changeInvoiceQuery(q, { page: 5 })).toMatchObject({ page: 5, month: "2026-11-17" });
-    expect(changeInvoiceQuery(q, { size: 100 })).toMatchObject({ page: 1, month: "2026-11-17" });
-    expect(changeInvoiceQuery(q, { search: "neer" })).toMatchObject({ page: 1, month: "" });
-    expect(changeInvoiceQuery({ ...q, search: "nee" }, { search: "neer" })).toMatchObject({ month: "2026-11-17" });
-    expect(changeInvoiceQuery(q, { from: "2026-11-20" })).toMatchObject({ month: "", from: "2026-11-20" });
-    expect(changeInvoiceQuery({ ...blank, from: "2026-11-20" }, { month: "2026-11-17" })).toMatchObject({ from: "", month: "2026-11-17" });
+    expect(changeListQuery(q, { page: 5 })).toMatchObject({ page: 5, month: "2026-11-17" });
+    expect(changeListQuery(q, { size: 100 })).toMatchObject({ page: 1, month: "2026-11-17" });
+    expect(changeListQuery(q, { search: "neer" })).toMatchObject({ page: 1, month: "" });
+    expect(changeListQuery({ ...q, search: "nee" }, { search: "neer" })).toMatchObject({ month: "2026-11-17" });
+    expect(changeListQuery(q, { from: "2026-11-20" })).toMatchObject({ month: "", from: "2026-11-20" });
+    expect(changeListQuery({ ...blank, from: "2026-11-20" }, { month: "2026-11-17" })).toMatchObject({ from: "", month: "2026-11-17" });
   });
 });
