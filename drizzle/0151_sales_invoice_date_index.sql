@@ -1,0 +1,1 @@
+CREATE INDEX "sales_invoices_tenant_date" ON "sales_invoices" USING btree ("tenant_id","invoice_date");

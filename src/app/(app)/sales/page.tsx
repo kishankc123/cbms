@@ -1,96 +1,49 @@
+import { cookies } from "next/headers";
+import { asc, eq } from "drizzle-orm";
 import { guardView } from "@/components/page-guard";
-import { and, eq, asc, count, desc } from "drizzle-orm";
-import { db } from "@/db";
-import { customers, tenants, salesInvoices, items } from "@/db/schema";
-import { requireTenantSession } from "@/lib/session";
-import { getCashBankAccounts } from "@/lib/ledger/cash-bank-accounts";
-import { getCustomerBalances } from "@/lib/ledger/customer-balances";
-import { salesVatRate } from "@/lib/sales/vat";
-import { paymentModesByInvoice } from "@/lib/sales/invoice-payment-modes";
-import { buildInvoiceNumber } from "@/lib/invoice-number";
-import { nextFreeInvoiceNumber } from "@/lib/sales/invoice-numbering";
-import { getActiveFiscalYear } from "@/lib/fiscal";
-import { splitByYear, yearViewOf } from "@/lib/fiscal-view";
 import { FiscalYearNote } from "@/components/fiscal-year-note";
-import { SalesEntryTabs } from "./sales-entry-tabs";
+import { db } from "@/db";
+import { customers } from "@/db/schema";
+import { todayIso } from "@/lib/calendar";
+import { getActiveFiscalYear } from "@/lib/fiscal";
+import { yearViewOf } from "@/lib/fiscal-view";
+import { PAGE_SIZE_COOKIE } from "@/lib/paging";
+import { getInvoiceNumbering, getSalesFormData } from "@/lib/sales/entry-data";
+import { listInvoices } from "@/lib/sales/invoice-list";
+import { parseInvoiceListQuery } from "@/lib/sales/invoice-list-query";
+import { requireTenantSession } from "@/lib/session";
 import { InvoicesTable } from "./invoices-table";
+import { SalesEntryTabs } from "./sales-entry-tabs";
 import { SalesViewTabs } from "./sales-view-tabs";
-import { getTrackInventory } from "@/lib/inventory/stock";
 
-export default async function SalesPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
+type Params = Record<string, string | string[] | undefined>;
+
+export default async function SalesPage({ searchParams }: { searchParams: Promise<Params> }) {
   const denied = await guardView("sales");
   if (denied) return denied;
+  const params = await searchParams;
+  return params.view === "new" ? <SalesViewTabs view="new" addNew={await addNewView()} invoices={null} /> : <SalesViewTabs view="invoices" addNew={null} invoices={await invoicesView(params)} />;
+}
+
+async function addNewView() {
   const session = await requireTenantSession();
-  const { view } = await searchParams;
+  const [form, numbering] = await Promise.all([getSalesFormData(session.tenantId), getInvoiceNumbering(session.tenantId)]);
+  return <SalesEntryTabs draftScope={`${session.tenantId}:${session.userId}`} {...form} {...numbering} />;
+}
 
-  const [customerList, itemList, [tenant], cashBankAccounts, customerBalances, [{ value: existingInvoiceCount }], invoiceList] =
-    await Promise.all([
-      db.select().from(customers).where(eq(customers.tenantId, session.tenantId)).orderBy(asc(customers.name)),
-      db.select().from(items).where(and(eq(items.tenantId, session.tenantId), eq(items.isActive, true))).orderBy(asc(items.name)),
-      db.select().from(tenants).where(eq(tenants.id, session.tenantId)).limit(1),
-      getCashBankAccounts(session.tenantId),
-      getCustomerBalances(session.tenantId),
-      db.select({ value: count() }).from(salesInvoices).where(eq(salesInvoices.tenantId, session.tenantId)),
-      db.select().from(salesInvoices).where(eq(salesInvoices.tenantId, session.tenantId)).orderBy(desc(salesInvoices.invoiceDate)),
-    ]);
-
-  const vatRate = await salesVatRate(session.tenantId);
-  const trackCogs = await getTrackInventory(session.tenantId);
-  const customerById = Object.fromEntries(customerList.map((c) => [c.id, c]));
-  // The list and its totals follow the fiscal year picked in the top bar; invoice numbering below still looks at every invoice.
+async function invoicesView(params: Params) {
+  const session = await requireTenantSession();
+  const query = parseInvoiceListQuery(params, (await cookies()).get(PAGE_SIZE_COOKIE)?.value);
+  // The list and its totals follow the fiscal year picked in the top bar.
   const year = yearViewOf(await getActiveFiscalYear(session.tenantId));
-  const shown = splitByYear(invoiceList, (i) => i.invoiceDate, year);
-  const paymentModes = await paymentModesByInvoice(session.tenantId, shown.rows.map((i) => i.id));
-
-  // Continues the same sequence Multi-invoice draws from — the same "so far + 1" starting point, skipped
-  // forward past every invoice number already on record (single or multi) so the two entry forms never hand
-  // out the same number.
-  const takenInvoiceNumbers = new Set(invoiceList.map((inv) => inv.invoiceNumber));
-  const nextInvoiceNumber = nextFreeInvoiceNumber(
-    takenInvoiceNumbers,
-    (n) => buildInvoiceNumber(tenant?.invoicePrefix, tenant?.invoiceSuffix, n, tenant?.invoiceNumberFormat ?? "prefix-number-suffix"),
-    existingInvoiceCount + 1
-  ).number;
-
+  const [list, customerList] = await Promise.all([
+    listInvoices(session.tenantId, query, { year, calendar: session.calendar, today: todayIso() }),
+    db.select({ id: customers.id, name: customers.name }).from(customers).where(eq(customers.tenantId, session.tenantId)).orderBy(asc(customers.name)),
+  ]);
   return (
-    <div>
-      <SalesViewTabs
-        initialView={view === "new" ? "new" : "invoices"}
-        addNew={
-          <SalesEntryTabs
-            draftScope={`${session.tenantId}:${session.userId}`}
-            customers={customerList}
-            items={itemList}
-            trackCogs={trackCogs}
-            vatRate={vatRate}
-            cashBankAccounts={cashBankAccounts}
-            customerBalances={customerBalances}
-            nextInvoiceNumber={nextInvoiceNumber}
-            invoiceNumbering={{
-              prefix: tenant?.invoicePrefix ?? "",
-              suffix: tenant?.invoiceSuffix ?? "",
-              format: tenant?.invoiceNumberFormat ?? "prefix-number-suffix",
-              nextSequence: existingInvoiceCount + 1,
-            }}
-          />
-        }
-        invoices={
-          <div className="space-y-4">
-          <FiscalYearNote code={year?.code ?? null} hidden={shown.hidden} one="invoice" many="invoices" />
-          <InvoicesTable
-            invoiceList={shown.rows}
-            paymentModes={paymentModes}
-            customerById={customerById}
-            customers={customerList}
-            items={itemList}
-            trackCogs={trackCogs}
-            cashBankAccounts={cashBankAccounts}
-            customerBalances={customerBalances}
-            vatRate={vatRate}
-          />
-          </div>
-        }
-      />
+    <div className="space-y-4">
+      <FiscalYearNote code={year?.code ?? null} hidden={list.hidden} one="invoice" many="invoices" />
+      <InvoicesTable list={list} query={{ ...query, month: list.month, page: list.page }} customers={customerList} allYears={year === null} />
     </div>
   );
 }

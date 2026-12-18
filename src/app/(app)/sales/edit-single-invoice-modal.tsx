@@ -1,40 +1,25 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getSalesInvoiceForEdit, type SingleInvoiceEditData } from "./actions";
+import { getSalesFormOptions, getSalesInvoiceForEdit, type SingleInvoiceEditData } from "./actions";
 import { SingleInvoiceForm } from "./single-invoice-form";
-
-type Customer = { id: string; name: string };
-type Item = { id: string; name: string; sellingPrice: string };
-type CashBankGroup = { id: string; code: string; name: string; children: { id: string; code: string; name: string }[] };
+import type { SalesFormData } from "@/lib/sales/entry-data";
 
 export function EditSingleInvoiceModal({
   invoiceId,
-  customers,
-  items,
-  trackCogs,
-  cashBankAccounts,
-  customerBalances,
-  vatRate,
   onClose,
 }: {
   invoiceId: string;
-  customers: Customer[];
-  items: Item[];
-  trackCogs: boolean;
-  cashBankAccounts: CashBankGroup[];
-  customerBalances: Record<string, number>;
-  vatRate: number;
   onClose: () => void;
 }) {
-  const [data, setData] = useState<SingleInvoiceEditData | null>(null);
+  const [data, setData] = useState<{ invoice: SingleInvoiceEditData; options: SalesFormData } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    getSalesInvoiceForEdit(invoiceId)
-      .then((d) => {
-        if (!cancelled) setData(d);
+    Promise.all([getSalesInvoiceForEdit(invoiceId), getSalesFormOptions()])
+      .then(([invoice, options]) => {
+        if (!cancelled) setData({ invoice, options });
       })
       .catch((e) => {
         if (!cancelled) setLoadError(e instanceof Error ? e.message : "Failed to load invoice");
@@ -61,24 +46,19 @@ export function EditSingleInvoiceModal({
 
         {data && (
           <SingleInvoiceForm
-            customers={customers}
-            items={items}
-            trackCogs={trackCogs}
-            cashBankAccounts={cashBankAccounts}
-            customerBalances={customerBalances}
-            vatRate={vatRate}
+            {...data.options}
             initial={{
-              invoiceId: data.invoiceId,
-              invoiceNumber: data.invoiceNumber,
-              invoiceDate: data.invoiceDate,
-              dueDate: data.dueDate,
-              customerId: data.customerId,
-              billType: data.billType,
-              revenueAccountId: data.revenueAccountId,
-              projectId: data.projectId,
-              lines: data.lines,
-              payments: data.payments,
-              reconciled: data.reconciled,
+              invoiceId: data.invoice.invoiceId,
+              invoiceNumber: data.invoice.invoiceNumber,
+              invoiceDate: data.invoice.invoiceDate,
+              dueDate: data.invoice.dueDate,
+              customerId: data.invoice.customerId,
+              billType: data.invoice.billType,
+              revenueAccountId: data.invoice.revenueAccountId,
+              projectId: data.invoice.projectId,
+              lines: data.invoice.lines,
+              payments: data.invoice.payments,
+              reconciled: data.invoice.reconciled,
             }}
             onDone={onClose}
           />

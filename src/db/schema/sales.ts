@@ -112,7 +112,7 @@ export const salesInvoices = pgTable("sales_invoices", {
   revenueAccountId: uuid("revenue_account_id").references(() => accounts.id),
   /** The project this sale belongs to, when project accounting is used. */
   projectId: uuid("project_id").references(() => projects.id),
-}, (t) => [index("sales_invoices_tenant_due").on(t.tenantId, t.dueDate)]);
+}, (t) => [index("sales_invoices_tenant_due").on(t.tenantId, t.dueDate), index("sales_invoices_tenant_date").on(t.tenantId, t.invoiceDate)]);
 
 // A sales return (issued to the customer as a debit note): goods sent back or a price
 // correction. Mirrors an invoice in shape, but reduces what the customer owes.

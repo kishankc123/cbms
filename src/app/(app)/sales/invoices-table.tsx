@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Receipt } from "lucide-react";
 import { getInvoiceDetail, voidInvoice } from "./actions";
@@ -20,23 +20,14 @@ import { Amount, DataTable, RowActions, SortableTh, Td, Th, Tr } from "@/compone
 import { FilterBar, SearchInput } from "@/components/ui/filters";
 import { StatStrip } from "@/components/ui/stat-strip";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
+import { MonthStrip } from "@/components/ui/month-strip";
+import { Pager } from "@/components/ui/pager";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { changeInvoiceQuery, invoiceListParams, type InvoiceListQuery, type InvoiceSort, type InvoiceState } from "@/lib/sales/invoice-list-query";
+import type { InvoiceList, InvoiceRow } from "@/lib/sales/invoice-list";
 
 type Customer = { id: string; name: string };
-type Item = { id: string; name: string; sellingPrice: string };
-type CashBankGroup = { id: string; code: string; name: string; children: { id: string; code: string; name: string }[] };
-type Invoice = {
-  id: string;
-  invoiceNumber: string;
-  customerId: string;
-  invoiceDate: string;
-  dueDate?: string | null;
-  total: string;
-  amountPaid: string;
-  status: string;
-};
-
 const STATUS_OPTIONS = [
   { value: "", label: "All statuses" },
   { value: "unpaid", label: "Unpaid" },
@@ -46,21 +37,7 @@ const STATUS_OPTIONS = [
   { value: "void", label: "Void" },
 ];
 
-// How the invoice was paid: the mode of each payment received (Cash, Fonepay, ...). A void invoice says so; one with nothing
-// received yet says Unpaid.
-function paidBy(inv: Invoice, modes: string[] | undefined) {
-  if (inv.status === "void") return "Void";
-  return modes && modes.length > 0 ? modes.join(", ") : "Unpaid";
-}
-
-// What the list's status badge and the status filter say: paid, part paid, late or simply unpaid.
-function stateOf(inv: Invoice, today: string): "void" | "paid" | "overdue" | "partially_paid" | "unpaid" {
-  if (inv.status === "void") return "void";
-  if (inv.status === "paid") return "paid";
-  if (inv.status === "overdue" || (inv.dueDate && inv.dueDate < today)) return "overdue";
-  return inv.status === "partially_paid" ? "partially_paid" : "unpaid";
-}
-const BADGE: Record<ReturnType<typeof stateOf>, { tone: StatusTone; label: string }> = {
+const BADGE: Record<InvoiceState, { tone: StatusTone; label: string }> = {
   void: { tone: "neutral", label: "Void" },
   paid: { tone: "success", label: "Paid" },
   overdue: { tone: "critical", label: "Overdue" },
@@ -70,37 +47,13 @@ const BADGE: Record<ReturnType<typeof stateOf>, { tone: StatusTone; label: strin
 
 const fmt = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2 });
 
-type SortKey = "date" | "invoiceNumber" | "customer" | "total" | "mode";
-type SortDir = "asc" | "desc";
-
-export function InvoicesTable({
-  invoiceList,
-  paymentModes,
-  customerById,
-  customers,
-  items,
-  trackCogs,
-  cashBankAccounts,
-  customerBalances,
-  vatRate,
-}: {
-  invoiceList: Invoice[];
-  paymentModes: Record<string, string[]>;
-  customerById: Record<string, Customer>;
-  customers: Customer[];
-  items: Item[];
-  trackCogs: boolean;
-  cashBankAccounts: CashBankGroup[];
-  customerBalances: Record<string, number>;
-  vatRate: number;
-}) {
-  const [search, setSearch] = useState("");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
-  const [customerFilter, setCustomerFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [sortKey, setSortKey] = useState<SortKey | null>(null);
-  const [sortDir, setSortDir] = useState<SortDir>("asc");
+/** One page of the invoices. What is shown (month, search, filters, order, page) is kept in the address and read by the server. */
+export function InvoicesTable({ list, query, customers, allYears }: { list: InvoiceList; query: InvoiceListQuery; customers: Customer[]; /** Every fiscal year is being shown. */ allYears: boolean }) {
+  const [navigating, startNavigation] = useTransition();
+  // Shows the new choice at once, while its rows are on the way.
+  const [q, setQ] = useOptimistic(query);
+  const [search, setSearch] = useState(query.search);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [editingId, setEditingId] = useState<string | null>(null);
   // The details pop-up of a row (double-tap, double-click or swipe), and the payment form opened from it.
   const [detail, setDetail] = useState<DocumentDetailView | null>(null);
@@ -108,10 +61,38 @@ export function InvoicesTable({
   const router = useRouter();
   const ask = useConfirm();
   const { report, dialog } = useProblem();
-  const today = useMemo(() => todayIso(), []);
-  const filtering = Boolean(search || dateFrom || dateTo || customerFilter || statusFilter);
+  const filtering = Boolean(q.search || q.from || q.to || q.customerId || q.state);
 
-  async function voidRow(invoice: Invoice) {
+  function show(change: Partial<InvoiceListQuery>, replace = false) {
+    const next = changeInvoiceQuery(q, change);
+    const url = `/sales?${invoiceListParams(next)}`;
+    startNavigation(() => {
+      setQ(next);
+      if (replace) router.replace(url, { scroll: false });
+      else router.push(url, { scroll: false });
+    });
+  }
+  const showRef = useRef(show);
+  useEffect(() => {
+    showRef.current = show;
+  });
+  useEffect(() => {
+    // The Back button changes the address under the search box.
+    const onBack = () => setSearch(new URLSearchParams(window.location.search).get("q") ?? "");
+    window.addEventListener("popstate", onBack);
+    return () => {
+      window.removeEventListener("popstate", onBack);
+      clearTimeout(searchTimer.current);
+    };
+  }, []);
+
+  function typeSearch(value: string) {
+    setSearch(value);
+    clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => showRef.current({ search: value.trim() }, true), 300);
+  }
+
+  async function voidRow(invoice: Pick<InvoiceRow, "id" | "invoiceNumber">) {
     if (!(await ask(`Void invoice ${invoice.invoiceNumber}?`, { danger: true, confirmLabel: "Void" }))) return;
     const fd = new FormData();
     fd.set("invoiceId", invoice.id);
@@ -141,77 +122,19 @@ export function InvoicesTable({
     }
   }
 
-  function toggleSort(key: SortKey) {
-    if (sortKey !== key) {
-      setSortKey(key);
-      setSortDir("asc");
-    } else {
-      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    }
+  function toggleSort(key: InvoiceSort) {
+    show({ sort: key, dir: q.sort === key && q.dir === "asc" ? "desc" : "asc" });
   }
-  const dirOf = (key: SortKey) => (sortKey === key ? sortDir : null);
+  const dirOf = (key: InvoiceSort) => (q.sort === key ? q.dir : null);
 
   function clearFilters() {
+    clearTimeout(searchTimer.current);
     setSearch("");
-    setDateFrom("");
-    setDateTo("");
-    setCustomerFilter("");
-    setStatusFilter("");
+    show({ search: "", from: "", to: "", customerId: "", state: "" });
   }
 
-  const summary = useMemo(() => {
-    const live = invoiceList.filter((i) => i.status !== "void");
-    const owing = (i: Invoice) => Math.max(Number(i.total) - Number(i.amountPaid), 0);
-    return {
-      total: live.reduce((s, i) => s + Number(i.total), 0),
-      received: live.reduce((s, i) => s + Number(i.amountPaid), 0),
-      outstanding: live.reduce((s, i) => s + owing(i), 0),
-      overdue: live.filter((i) => stateOf(i, today) === "overdue").reduce((s, i) => s + owing(i), 0),
-    };
-  }, [invoiceList, today]);
-
-  const sorted = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    let rows = invoiceList.filter((inv) => {
-      if (q && !(inv.invoiceNumber.toLowerCase().includes(q) || (customerById[inv.customerId]?.name ?? "").toLowerCase().includes(q) || inv.total.toLowerCase().includes(q))) return false;
-      if (dateFrom && inv.invoiceDate < dateFrom) return false;
-      if (dateTo && inv.invoiceDate > dateTo) return false;
-      if (customerFilter && inv.customerId !== customerFilter) return false;
-      if (statusFilter && stateOf(inv, today) !== statusFilter) return false;
-      return true;
-    });
-
-    if (sortKey) {
-      rows = [...rows].sort((a, b) => {
-        let av: string | number;
-        let bv: string | number;
-        switch (sortKey) {
-          case "date":
-            av = a.invoiceDate;
-            bv = b.invoiceDate;
-            break;
-          case "invoiceNumber":
-            av = a.invoiceNumber;
-            bv = b.invoiceNumber;
-            break;
-          case "total":
-            av = Number(a.total);
-            bv = Number(b.total);
-            break;
-          case "mode":
-            av = paidBy(a, paymentModes[a.id]);
-            bv = paidBy(b, paymentModes[b.id]);
-            break;
-          default:
-            av = customerById[a.customerId]?.name ?? "";
-            bv = customerById[b.customerId]?.name ?? "";
-        }
-        const cmp = av < bv ? -1 : av > bv ? 1 : 0;
-        return sortDir === "asc" ? cmp : -cmp;
-      });
-    }
-    return rows;
-  }, [invoiceList, paymentModes, customerById, search, dateFrom, dateTo, customerFilter, statusFilter, today, sortKey, sortDir]);
+  const { summary } = list;
+  const pickedMonth = list.months.find((m) => m.key === list.month);
 
   return (
     <div className="space-y-4">
@@ -224,15 +147,15 @@ export function InvoicesTable({
         ]}
       />
 
-      <FilterBar className="!mb-0">
-        <SearchInput value={search} onChange={setSearch} placeholder="Search customer, invoice # or amount" />
+      <FilterBar>
+        <SearchInput value={search} onChange={typeSearch} placeholder="Search customer, invoice # or amount" />
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-ink-2">From</span>
-          <DatePicker value={dateFrom} onChange={setDateFrom} className={`${controlClass} w-40`} />
+          <DatePicker value={q.from} onChange={(from) => show({ from })} className={`${controlClass} w-40`} />
           <span className="text-xs text-ink-2">To</span>
-          <DatePicker value={dateTo} onChange={setDateTo} className={`${controlClass} w-40`} />
+          <DatePicker value={q.to} onChange={(to) => show({ to })} className={`${controlClass} w-40`} />
         </div>
-        <Select aria-label="Customer" value={customerFilter} onChange={(e) => setCustomerFilter(e.target.value)} className="w-44">
+        <Select aria-label="Customer" value={q.customerId} onChange={(e) => show({ customerId: e.target.value })} className="w-44">
           <option value="">All customers</option>
           {customers.map((c) => (
             <option key={c.id} value={c.id}>
@@ -240,7 +163,7 @@ export function InvoicesTable({
             </option>
           ))}
         </Select>
-        <Select aria-label="Status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-36">
+        <Select aria-label="Status" value={q.state} onChange={(e) => show({ state: e.target.value as InvoiceState | "" })} className="w-36">
           {STATUS_OPTIONS.map((s) => (
             <option key={s.value} value={s.value}>
               {s.label}
@@ -254,7 +177,11 @@ export function InvoicesTable({
         )}
       </FilterBar>
 
-      <DataTable stickyHeader>
+      <div className="rounded-lg border border-line">
+        {list.year.count > 0 && <MonthStrip allLabel={allYears ? "All years" : "All year"} all={list.year} months={list.months} value={q.month} onChange={(month) => show({ month })} />}
+      <div aria-busy={navigating} className={navigating ? "opacity-60 transition-opacity delay-150" : ""}>
+      {/* A new page starts at its top, not where the last one was scrolled to. */}
+      <DataTable key={`${list.month}:${list.page}:${query.size}`} stickyHeader>
         <thead>
           <Tr className="hover:bg-transparent">
             <SortableTh direction={dirOf("date")} onSort={() => toggleSort("date")}>
@@ -277,20 +204,19 @@ export function InvoicesTable({
           </Tr>
         </thead>
         <tbody>
-          {sorted.map((inv) => {
-            const badge = BADGE[stateOf(inv, today)];
-            const modes = paymentModes[inv.id];
+          {list.rows.map((inv) => {
+            const badge = BADGE[inv.state];
             return (
               <Tr key={inv.id}>
                 <Td className="whitespace-nowrap">
                   <D value={inv.invoiceDate} />
                 </Td>
                 <Td className="font-mono text-xs">{inv.invoiceNumber}</Td>
-                <Td className="max-w-56 truncate">{customerById[inv.customerId]?.name ?? "—"}</Td>
+                <Td className="max-w-56 truncate">{inv.customerName}</Td>
                 <Td numeric className="font-medium">
-                  <Amount value={Number(inv.total)} />
+                  <Amount value={inv.total} />
                 </Td>
-                <Td className="text-ink-2">{inv.status !== "void" && modes?.length ? modes.join(", ") : "—"}</Td>
+                <Td className="text-ink-2">{inv.state !== "void" && inv.modes.length ? inv.modes.join(", ") : "—"}</Td>
                 <Td>
                   <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
                 </Td>
@@ -299,8 +225,8 @@ export function InvoicesTable({
                     <RowMenu
                       onOpen={() => void openDetail(inv.id)}
                       items={[
-                        { label: "Edit", onClick: () => setEditingId(inv.id), hidden: inv.status === "void" },
-                        { label: "Void", onClick: () => voidRow(inv), danger: true, hidden: inv.status === "void" },
+                        { label: "Edit", onClick: () => setEditingId(inv.id), hidden: inv.state === "void" },
+                        { label: "Void", onClick: () => voidRow(inv), danger: true, hidden: inv.state === "void" },
                       ]}
                     />
                   </RowActions>
@@ -310,21 +236,28 @@ export function InvoicesTable({
           })}
         </tbody>
       </DataTable>
-      {sorted.length === 0 &&
-        (invoiceList.length === 0 ? (
+      {list.matching === 0 &&
+        (list.year.count === 0 ? (
           <EmptyState icon={Receipt} title="No invoices yet" description="Record a sale from the Add new tab and its invoice will be listed here." />
         ) : (
           <EmptyState icon={Receipt} title="No invoices match" description="Try a different search, or clear the filters." action={<Button onClick={clearFilters}>Clear filters</Button>} />
         ))}
+      </div>
+        {list.matching > 0 && (
+          <div className="sticky bottom-0 z-10 rounded-b-lg border-t border-line bg-surface">
+            <Pager page={list.page} size={query.size} total={list.matching} one="invoice" many="invoices" suffix={pickedMonth ? `in ${pickedMonth.label}` : ""} onPage={(page) => show({ page })} onSize={(size) => show({ size })} />
+          </div>
+        )}
+      </div>
 
-      {editingId && <EditSingleInvoiceModal invoiceId={editingId} customers={customers} items={items} trackCogs={trackCogs} cashBankAccounts={cashBankAccounts} customerBalances={customerBalances} vatRate={vatRate} onClose={() => setEditingId(null)} />}
+      {editingId && <EditSingleInvoiceModal invoiceId={editingId} onClose={() => setEditingId(null)} />}
       {detail && (() => {
-        const row = invoiceList.find((i) => i.id === detail.id);
+        const row = list.rows.find((i) => i.id === detail.id);
         const voided = detail.status === "void";
         return (
           <DocumentDetailDialog
             detail={detail}
-            badge={row ? BADGE[stateOf(row, today)] : BADGE.unpaid}
+            badge={row ? BADGE[row.state] : BADGE.unpaid}
             onClose={() => setDetail(null)}
             actions={[
               { label: "Record payment", primary: true, onClick: () => void recordPayment(detail), hidden: !detail.canPay || voided || detail.balance <= 0.005 },
@@ -338,7 +271,7 @@ export function InvoicesTable({
         <NewPaymentModal
           formOptions={payForm.options}
           fixedDirection="money_in"
-          prefill={{ amount: payForm.invoice.balance, date: today, accountId: "", customerId: payForm.invoice.partyId ?? undefined, description: `Payment for invoice ${payForm.invoice.number}` }}
+          prefill={{ amount: payForm.invoice.balance, date: todayIso(), accountId: "", customerId: payForm.invoice.partyId ?? undefined, description: `Payment for invoice ${payForm.invoice.number}` }}
           onDone={() => {
             setPayForm(null);
             router.refresh();
