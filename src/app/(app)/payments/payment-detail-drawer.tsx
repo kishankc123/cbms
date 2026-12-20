@@ -111,7 +111,7 @@ export function PaymentDetailDrawer({ paymentId, onClose, onVoided, onEdit }: { 
           <dl className="space-y-1 rounded-lg bg-surface-2 p-3">
             <Row label="Amount" value={<span className="text-[15px] font-medium">{fmt(detail.amount)}</span>} />
             <Row label="Date" value={fmtDate(detail.paymentDate)} />
-            <Row label={detail.direction === "money_in" ? "Paid into" : "Paid from"} value={`${detail.paymentModeName ?? detail.paymentMethod.replace("_", " ")} · ${detail.accountName}`} />
+            <Row label={detail.viaLedger ? "Settled through" : detail.direction === "money_in" ? "Paid into" : "Paid from"} value={detail.viaLedger ? `${detail.accountName} (no cash or bank moved)` : `${detail.paymentModeName ?? detail.paymentMethod.replace("_", " ")} · ${detail.accountName}`} />
             {detail.transferToAccountName && <Row label="To account" value={detail.transferToAccountName} />}
             {(detail.referenceNumber || detail.chequeNumber) && <Row label="Reference" value={[detail.referenceNumber, detail.chequeNumber ? `Cheque ${detail.chequeNumber}` : ""].filter(Boolean).join(" · ")} />}
             {detail.description && <Row label="Note" value={detail.description} />}
