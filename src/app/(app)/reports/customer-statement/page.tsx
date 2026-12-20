@@ -1,7 +1,8 @@
+import { guardView } from "@/components/page-guard";
 import { eq, asc } from "drizzle-orm";
 import { db } from "@/db";
 import { customers } from "@/db/schema";
-import { requireTenantSession, can } from "@/lib/session";
+import { requireTenantSession } from "@/lib/session";
 import { getCustomerLines } from "@/lib/ledger/customer-balances";
 import { buildStatement } from "@/lib/ledger/party-ledger";
 import { validateADDate } from "@/lib/calendar";
@@ -13,8 +14,9 @@ import { PageHeader } from "@/components/ui/page-header";
 const asIso = (v: string | string[] | undefined) => (typeof v === "string" && validateADDate(v) ? v : null);
 
 export default async function CustomerStatementPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const denied = await guardView("report:customer-statement");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "sales", "view")) throw new Error("Not permitted");
   const sp = await searchParams;
   const [fiscal, activeFiscalYear] = await Promise.all([getFiscalRange(session.tenantId), getActiveFiscalYear(session.tenantId)]);
   const dflt = fiscalYearDefaultRange(activeFiscalYear, session.calendar);

@@ -1,4 +1,5 @@
-import { requireTenantSession, can } from "@/lib/session";
+import { guardView } from "@/components/page-guard";
+import { requireTenantSession } from "@/lib/session";
 import { loadTrialBalance } from "@/lib/ledger/trial-balance-data";
 import { balanced } from "@/lib/ledger/trial-balance-rules";
 import { asKind, periodLabel, periodOf, periodOptions, KIND_LABEL } from "@/lib/ledger/pnl-compare-rules";
@@ -17,8 +18,9 @@ import { TrialBalanceTable } from "./trial-balance-table";
 const asIso = (v: string | string[] | undefined) => (typeof v === "string" && validateADDate(v) ? v : null);
 
 export default async function TrialBalancePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const denied = await guardView("report:trial-balance");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "chart_of_accounts", "view")) throw new Error("Not permitted");
   const sp = await searchParams;
   const header = await loadReportHeader(session.tenantId);
   const check = (ok: boolean) => <StatusPill tone={ok ? "success" : "critical"}>{ok ? "✓ Balanced" : "⚠ Not balanced — investigate before trusting other reports"}</StatusPill>;

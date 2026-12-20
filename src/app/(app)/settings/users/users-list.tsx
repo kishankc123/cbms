@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useProblem } from "@/components/problem-dialog";
+import { RowMenu } from "@/components/row-menu";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ConfirmDialog } from "../../sales/confirm-dialog";
 import { handOverOwnership, removeMember, setMemberStatus, type UsersPage } from "./actions";
@@ -11,11 +12,14 @@ import { handOverOwnership, removeMember, setMemberStatus, type UsersPage } from
 type Row = UsersPage["list"]["rows"][number];
 const field = "rounded border border-gray-300 bg-white px-2 py-1.5 text-sm focus:border-[var(--color-primary)] focus:outline-none";
 
+const noChange = () => () => {};
+
 export function UsersList({ data, filters }: { data: UsersPage; filters: { q: string; status: string; role: string } }) {
   const router = useRouter();
+  // Sign-in times are in the viewer's own time zone, which the server does not know, so they are filled in once the page is in the browser.
+  const inBrowser = useSyncExternalStore(noChange, () => true, () => false);
   const { reportError, dialog } = useProblem();
   const [q, setQ] = useState(filters.q);
-  const [menu, setMenu] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Row | null>(null);
   // Handing the organization over: the member who becomes Owner, the role the current Owner steps down to, and their password.
   const [handing, setHanding] = useState<Row | null>(null);
@@ -38,7 +42,6 @@ export function UsersList({ data, filters }: { data: UsersPage; filters: { q: st
   }
 
   async function run(fn: () => Promise<unknown>) {
-    setMenu(null);
     try {
       await fn();
       router.refresh();
@@ -124,52 +127,28 @@ export function UsersList({ data, filters }: { data: UsersPage; filters: { q: st
                 </td>
                 <td className="px-2.5 py-1.5 text-[var(--text-secondary)]">{r.mobile || "—"}</td>
                 <td className="px-2.5 py-1.5">{r.roleName}</td>
-                <td className="whitespace-nowrap px-2.5 py-1.5 text-[var(--text-secondary)]">{r.lastLogin ? new Date(r.lastLogin).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "Never"}</td>
+                <td className="whitespace-nowrap px-2.5 py-1.5 text-[var(--text-secondary)]">{!r.lastLogin ? "Never" : !inBrowser ? "" : new Date(r.lastLogin).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</td>
                 <td className="px-2.5 py-1.5">
                   <StatusPill tone={r.status === "active" ? "success" : "action"}>{r.status === "active" ? "Active" : "Suspended"}</StatusPill>
                 </td>
-                <td className="relative px-2">
-                  <button type="button" aria-label="Actions" onClick={() => setMenu(menu === r.userId ? null : r.userId)} className="rounded px-2 py-1 text-[var(--text-secondary)] hover:bg-[var(--surface-muted-bg)]">
-                    ⋮
-                  </button>
-                  {menu === r.userId && (
-                    <div className="absolute right-2 top-9 z-10 w-40 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] py-1 text-sm shadow-lg">
-                      <Link href={`/settings/users/${r.userId}`} className="block px-3 py-1.5 hover:bg-[var(--surface-muted-bg)]">
-                        {locked(r) ? "View" : "Edit"}
-                      </Link>
-                      {canHandOver(r) && (
-                        <button
-                          type="button"
-                          className="block w-full px-3 py-1.5 text-left hover:bg-[var(--surface-muted-bg)]"
-                          onClick={() => {
-                            setMenu(null);
-                            setHanding(r);
-                            setStepDownRoleId(stepDownRoles.find((x) => x.baseRole === "admin")?.id ?? stepDownRoles[0]?.id ?? "");
-                            setHandPassword("");
-                          }}
-                        >
-                          Make Owner…
-                        </button>
-                      )}
-                      {!locked(r) && (
-                        <>
-                          <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-[var(--surface-muted-bg)]" onClick={() => run(() => setMemberStatus(r.userId, r.status === "active" ? "suspended" : "active"))}>
-                            {r.status === "active" ? "Suspend" : "Reactivate"}
-                          </button>
-                          <button
-                            type="button"
-                            className="block w-full px-3 py-1.5 text-left text-red-600 hover:bg-[var(--surface-muted-bg)]"
-                            onClick={() => {
-                              setMenu(null);
-                              setRemoving(r);
-                            }}
-                          >
-                            Remove
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  )}
+                <td className="px-2 text-right">
+                  <RowMenu
+                    label={`Actions for ${r.name}`}
+                    items={[
+                      { label: locked(r) ? "View" : "Edit", onClick: () => router.push(`/settings/users/${r.userId}`) },
+                      {
+                        label: "Make Owner…",
+                        hidden: !canHandOver(r),
+                        onClick: () => {
+                          setHanding(r);
+                          setStepDownRoleId(stepDownRoles.find((x) => x.baseRole === "admin")?.id ?? stepDownRoles[0]?.id ?? "");
+                          setHandPassword("");
+                        },
+                      },
+                      { label: r.status === "active" ? "Suspend" : "Reactivate", hidden: locked(r), onClick: () => run(() => setMemberStatus(r.userId, r.status === "active" ? "suspended" : "active")) },
+                      { label: "Remove", danger: true, hidden: locked(r), onClick: () => setRemoving(r) },
+                    ]}
+                  />
                 </td>
               </tr>
             ))}

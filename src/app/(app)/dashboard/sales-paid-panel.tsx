@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { AccessLink } from "@/components/access";
 import { salesByMode } from "@/lib/ledger/sales-by-mode";
 import { addUp, panelRows, type PanelRow } from "@/lib/ledger/sales-by-mode-rules";
 import { money } from "./cash-sections";
@@ -39,9 +39,9 @@ export async function SalesPaidPanel({ tenantId, from, to, qs }: { tenantId: str
     <section className={card}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         {heading}
-        <Link href={href} className="text-xs font-medium text-accent-text hover:underline">
+        <AccessLink hideIfBlocked href={href} className="text-xs font-medium text-accent-text hover:underline">
           See full report →
-        </Link>
+        </AccessLink>
       </div>
       {!total ? (
         <p className="mt-1 text-[13px] text-ink-2">Couldn&apos;t work out how sales were paid just now. Reload the page to try again.</p>

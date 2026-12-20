@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { DatePicker } from "@/components/calendar/date-picker";
 import { useCalendar } from "@/components/calendar/calendar-provider";
 import { useProblem, type FieldRules } from "@/components/problem-dialog";
+import { RowMenu } from "@/components/row-menu";
 import { StatusPill } from "@/components/ui/status-pill";
 import { formatDate } from "@/lib/calendar";
 import { openingAssetAmounts } from "@/lib/assets/opening-math";
@@ -42,7 +43,6 @@ export function OpeningAssetsPanel({ data }: { data: OpeningAssetsData }) {
   const calendar = useCalendar();
   const [editing, setEditing] = useState<Row | "new" | null>(null);
   const [voiding, setVoiding] = useState<Row | null>(null);
-  const [menu, setMenu] = useState<string | null>(null);
   const live = data.assets.filter((a) => a.status !== "voided");
   const totals = live.reduce((t, a) => ({ cost: t.cost + a.cost, accumulated: t.accumulated + a.accumulated, nbv: t.nbv + a.netBookValue }), { cost: 0, accumulated: 0, nbv: 0 });
   const rec = data.reconciliation;
@@ -116,27 +116,15 @@ export function OpeningAssetsPanel({ data }: { data: OpeningAssetsData }) {
                   <td className="px-2.5 py-1.5">
                     <StatusPill tone={STATUS_TONE[a.status]}>{STATUS_LABEL[a.status]}</StatusPill>
                   </td>
-                  <td className="relative px-2">
-                    <button type="button" aria-label="Actions" onClick={() => setMenu(menu === a.id ? null : a.id)} className="rounded px-2 py-1 text-[var(--text-secondary)] hover:bg-[var(--surface-muted-bg)]">
-                      ⋮
-                    </button>
-                    {menu === a.id && (
-                      <div className="absolute right-2 top-9 z-10 w-36 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] py-1 text-sm shadow-lg">
-                        <Link href={`/assets/${a.id}`} className="block px-3 py-1.5 hover:bg-[var(--surface-muted-bg)]">
-                          View
-                        </Link>
-                        {data.canEdit && a.changeable && (
-                          <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-[var(--surface-muted-bg)]" onClick={() => { setMenu(null); setEditing(a); }}>
-                            Edit
-                          </button>
-                        )}
-                        {data.canVoid && a.changeable && (
-                          <button type="button" className="block w-full px-3 py-1.5 text-left text-red-600 hover:bg-[var(--surface-muted-bg)]" onClick={() => { setMenu(null); setVoiding(a); }}>
-                            Void
-                          </button>
-                        )}
-                      </div>
-                    )}
+                  <td className="px-2 text-right">
+                    <RowMenu
+                      label={`Actions for ${a.assetCode}`}
+                      items={[
+                        { label: "View", onClick: () => router.push(`/assets/${a.id}`) },
+                        { label: "Edit", hidden: !data.canEdit || !a.changeable, onClick: () => setEditing(a) },
+                        { label: "Void", danger: true, hidden: !data.canVoid || !a.changeable, onClick: () => setVoiding(a) },
+                      ]}
+                    />
                   </td>
                 </tr>
               ))}

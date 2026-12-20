@@ -9,7 +9,7 @@ import { reconciledThrough } from "@/lib/suppliers/reconcile-status";
 import { SuppliersTable } from "./suppliers-table";
 
 export default async function SuppliersPage() {
-  const denied = await guardView("purchases");
+  const denied = await guardView("suppliers");
   if (denied) return denied;
   const session = await requireTenantSession();
 

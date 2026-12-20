@@ -1,4 +1,5 @@
-import { requireTenantSession, can } from "@/lib/session";
+import { guardView } from "@/components/page-guard";
+import { requireTenantSession } from "@/lib/session";
 import { clampToBooksStart, getBooksStart } from "@/lib/ledger/books-start";
 import { BooksStartNote } from "../books-start-note";
 import { tradePayables } from "@/lib/ledger/party-balances";
@@ -22,8 +23,9 @@ const CONFIG: PartyConfig = {
 };
 
 export default async function TradePayablesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const denied = await guardView("report:trade-payables");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "purchases", "view")) throw new Error("Not permitted");
   const sp = await searchParams;
   const [header, booksStart, fiscal, activeFiscalYear] = await Promise.all([loadReportHeader(session.tenantId), getBooksStart(session.tenantId), getFiscalRange(session.tenantId), getActiveFiscalYear(session.tenantId)]);
   const dflt = fiscalYearDefaultRange(activeFiscalYear, session.calendar);

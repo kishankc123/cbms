@@ -23,6 +23,7 @@ import { Amount } from "@/components/ui/data-table";
 import { useProblem } from "@/components/problem-dialog";
 import { LedgerSelect, PaymentModeSelect, useLedgerOptions } from "@/components/payment-mode-select";
 import { methodForMode } from "@/lib/payment-mode-rules";
+import { paymentResult } from "./payment-result";
 import { getPayableTaxItems, recordObligationPayment } from "../compliance/tax-actions";
 import { HeadSplitFields, shareAcross, splitAmounts, splitHeadings, splitTotal, startingSplit, type HeadSplit } from "../compliance/tax/heading-split";
 
@@ -108,11 +109,15 @@ function PaymentForm({
   const [paymentType, setPaymentType] = useState<string>(editing?.paymentType ?? carry?.paymentType ?? (fixedDirection === "money_out" ? "supplier_payment" : "customer_payment"));
   const [paymentDate, setPaymentDate] = useState(editing?.paymentDate ?? prefill?.date ?? carry?.paymentDate ?? today());
   const [accountId, setAccountId] = useState(editing?.accountId ?? prefill?.accountId ?? carry?.accountId ?? "");
-  // A payment is settled either through cash, bank or a wallet (the mode field) or through a ledger account (its own field, below the party).
+  // A payment is settled either through cash, bank or a wallet or through a ledger account. The person picks which first, and only that field is shown.
   const ledgerOptions = useLedgerOptions();
   const ledgerChosen = ledgerOptions.some((a) => a.id === accountId);
   const [paymentModeId, setPaymentModeId] = useState(editing?.paymentModeId ?? carry?.paymentModeId ?? "");
   const [paymentModeName, setPaymentModeName] = useState(editing?.paymentModeName ?? carry?.paymentModeName ?? "");
+  // Null until the person picks: the form then goes by the account it opened with (an edit, or one carried over).
+  const [settleChoice, setSettleChoice] = useState<"cash" | "ledger" | null>(null);
+  // What was chosen on the side not showing, so switching there and back loses nothing.
+  const [otherSide, setOtherSide] = useState({ accountId: "", modeId: "", modeName: "" });
   const [transferToAccountId, setTransferToAccountId] = useState(editing?.transferToAccountId ?? "");
   const [categoryAccountId, setCategoryAccountId] = useState(editing?.categoryAccountId ?? "");
   const [chequeNumber, setChequeNumber] = useState(editing?.chequeNumber ?? "");
@@ -161,12 +166,25 @@ function PaymentForm({
   const [confirmDuplicate, setConfirmDuplicate] = useState(false);
 
   // The payment method on the record follows the mode picked (Cheque brings the cheque fields).
-  const paymentMethod = paymentModeName ? methodForMode(paymentModeName) : editing ? editing.paymentMethod : "cash";
   const config = typeConfig(paymentType);
+  const canSettleByLedger = !config.showTransferTo && !config.needsLedgerAccount && ledgerOptions.length > 0;
+  const byLedger = canSettleByLedger && (settleChoice ? settleChoice === "ledger" : ledgerChosen);
+  // An edit keeps its method until a mode is picked, unless it moves to a ledger account: that has no mode, so no cheque to ask about.
+  const paymentMethod = paymentModeName ? methodForMode(paymentModeName) : editing && !(byLedger && accountId !== editing.accountId) ? editing.paymentMethod : "cash";
   const flatAccounts = useMemo(() => flattenAccounts(formOptions.cashBankAccounts), [formOptions.cashBankAccounts]);
   // Moving money between the business's own accounts now lives in
   // Payments > Inter-Transfer, so it's not offered as a payment type here.
   const typeOptions = direction === "money_in" ? MONEY_IN_TYPE_OPTIONS : MONEY_OUT_TYPE_OPTIONS.filter((t) => !TRANSFER_TYPES.includes(t.value));
+
+  function settleBy(choice: "cash" | "ledger") {
+    if ((choice === "ledger") === byLedger) return;
+    setOtherSide({ accountId, modeId: paymentModeId, modeName: paymentModeName });
+    setAccountId(otherSide.accountId);
+    setPaymentModeId(otherSide.modeId);
+    setPaymentModeName(otherSide.modeName);
+    setSettleChoice(choice);
+    setFieldErrors(({ accountId: _, ...rest }) => rest);
+  }
 
   // The kind of payment follows the direction, except on the first run of a payment that carries the last one's kind over.
   const firstRun = useRef(true);
@@ -280,18 +298,42 @@ function PaymentForm({
     }
   }
 
+  const partyName =
+    (config.needsCustomer
+      ? formOptions.customers.find((c) => c.id === customerId)
+      : config.needsEmployee
+        ? formOptions.employees.find((e) => e.id === employeeId)
+        : config.needsVendor || config.optionalVendor
+          ? formOptions.vendors.find((v) => v.id === vendorId)
+          : undefined
+    )?.name ?? "";
+  const ledgerLabel = (id: string) => {
+    const a = ledgerChoices.find((l) => l.id === id);
+    return a ? `${a.code} — ${a.name}` : "";
+  };
+  const classification = [...formOptions.taxAccounts, ...formOptions.incomeAccounts, ...formOptions.expenseAccounts].find((a) => a.id === categoryAccountId);
+  const result = paymentResult({
+    paymentType,
+    direction,
+    party: partyName,
+    // An account left over from the other way of settling is not the one this payment will use.
+    account: byLedger ? (ledgerChosen ? ledgerLabel(accountId) : "") : ledgerChosen || !accountId ? "" : (flatAccounts.find((a) => a.id === accountId)?.label ?? paymentModeName),
+    viaLedger: byLedger,
+    category: config.needsLedgerAccount ? ledgerLabel(categoryAccountId) : config.showCategoryAccount && classification ? `${classification.code} — ${classification.name}` : "",
+    transferTo: flatAccounts.find((a) => a.id === transferToAccountId)?.label ?? "",
+  });
+
   // A new payment shows what was posted; one made from a bank line being reconciled closes, as the reconciliation carries on from there.
   function finish(number: string) {
     if (prefill) return onDone();
-    const party = config.needsCustomer ? formOptions.customers.find((c) => c.id === customerId)?.name : config.needsEmployee ? formOptions.employees.find((e) => e.id === employeeId)?.name : config.needsVendor || (config.optionalVendor && vendorId) ? formOptions.vendors.find((v) => v.id === vendorId)?.name : config.optionalOtherParty ? partyOtherName : "";
-    const ledger = ledgerOptions.find((a) => a.id === accountId);
-    const via = ledger ? `${ledger.code} — ${ledger.name}` : paymentModeName || flatAccounts.find((a) => a.id === accountId)?.label || "";
+    const party = partyName || (config.optionalOtherParty ? partyOtherName : "");
+    const via = ledgerLabel(accountId) || paymentModeName || flatAccounts.find((a) => a.id === accountId)?.label || "";
     router.refresh();
     setSaved({
       number,
       date: paymentDate,
       type: PAYMENT_TYPE_LABELS[paymentType] ?? paymentType,
-      party: party ?? "",
+      party,
       via,
       amount: amountNum,
       carry: { paymentDate, direction, paymentType, accountId, paymentModeId, paymentModeName },
@@ -307,7 +349,8 @@ function PaymentForm({
     };
     if (!paymentDate) bad("paymentDate", "Please enter the payment date.", "#pay-date");
     if (config.needsLedgerAccount && !ledgerChoices.some((l) => l.id === categoryAccountId)) bad("categoryAccountId", "Choose the ledger account the money comes from or goes to.", '[data-field="ledger"]');
-    if (!accountId || ((config.showTransferTo || config.needsLedgerAccount) && ledgerChosen)) bad("accountId", config.showTransferTo ? "Select the payment mode and the account the money moves through." : "Select the payment mode and account, or settle through a ledger account.", '[data-field="account"]');
+    // The account has to be of the kind asked for: one left over from the other way of settling would post without being seen on the form.
+    if (!accountId || byLedger !== ledgerChosen) bad("accountId", byLedger ? "Choose the ledger account this payment is settled through." : "Choose the account the money moves through.", '[data-field="account"]');
     if (config.showTransferTo && !transferToAccountId) bad("transferToAccountId", "Select the destination account.", '[data-field="transferTo"]');
     if (config.needsCustomer && !customerId) bad("customerId", "Please select a customer.", '[data-field="customer"]');
     if (config.needsVendor && !vendorId) bad("vendorId", "Please select a supplier.", '[data-field="vendor"]');
@@ -489,60 +532,6 @@ function PaymentForm({
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs text-gray-500 mb-1">{config.showTransferTo ? "From Account" : "Mode and Account"}</label>
-              <div data-field="account">
-                <PaymentModeSelect
-                  value={{ modeId: paymentModeId, accountId: ledgerChosen ? "" : accountId, modeName: paymentModeName }}
-                  onChange={(v) => {
-                    setPaymentModeId(v.modeId);
-                    setPaymentModeName(v.modeName ?? "");
-                    setAccountId(v.accountId);
-                  }}
-                  disabled={lockedRecon}
-                  className={fieldErrors.accountId ? inputErrCls : inputCls}
-                />
-              </div>
-            </div>
-
-            {config.showTransferTo && (
-              <div>
-                <label className="block text-xs text-gray-500 mb-1">To Account</label>
-                <select data-field="transferTo" value={transferToAccountId} onChange={(e) => setTransferToAccountId(e.target.value)} disabled={lockedRecon} className={fieldErrors.transferToAccountId ? inputErrCls : inputCls}>
-                  <option value="">Select account</option>
-                  {flatAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            
-            {paymentMethod === "cheque" && (
-              <>
-                <div>
-                  <label className="block text-xs text-gray-500 mb-1">Cheque Number</label>
-                  <input data-field="cheque" value={chequeNumber} onChange={(e) => setChequeNumber(e.target.value)} className={fieldErrors.chequeNumber ? inputErrCls : inputCls} />
-                </div>
-                <div>
-                  <label className="block text-xs text-gray-500 mb-1">Cheque Date</label>
-                  <DatePicker value={chequeDate} onChange={(v) => setChequeDate(v)} className={inputCls} />
-                </div>
-                <div>
-                  <label className="block text-xs text-gray-500 mb-1">Bank</label>
-                  <input value={chequeBank} onChange={(e) => setChequeBank(e.target.value)} className={inputCls} />
-                </div>
-              </>
-            )}
-            {(paymentMethod === "bank_transfer" || paymentMethod === "online" || paymentMethod === "card") && (
-              <div>
-                <label className="block text-xs text-gray-500 mb-1">Reference Number</label>
-                <input value={referenceNumber} onChange={(e) => setReferenceNumber(e.target.value)} className={inputCls} />
-              </div>
-            )}
-
             {config.needsCustomer && (
               <div>
                 <label className="block text-xs text-gray-500 mb-1">Customer</label>
@@ -637,23 +626,6 @@ function PaymentForm({
                 </div>
               </div>
             )}
-            {!config.showTransferTo && !config.needsLedgerAccount && ledgerOptions.length > 0 && (
-              <div>
-                <label className="block text-xs text-gray-500 mb-1">Settle through ledger account</label>
-                <LedgerSelect
-                  accounts={ledgerOptions}
-                  value={ledgerChosen ? accountId : ""}
-                  onChange={(id) => {
-                    // Choosing a ledger account replaces the mode and account above; clearing it leaves the payment to be set there.
-                    setPaymentModeId("");
-                    setPaymentModeName("");
-                    setAccountId(id);
-                  }}
-                  disabled={lockedRecon}
-                  className={fieldErrors.accountId && !accountId ? inputErrCls : inputCls}
-                />
-              </div>
-            )}
             {paymentType === "tax_payment" && !editing && taxItems.length > 0 && (
               <div>
                 <label className="block text-xs text-gray-500 mb-1">Pay to</label>
@@ -683,11 +655,111 @@ function PaymentForm({
               </div>
             )}
 
+          </div>
+
+          {canSettleByLedger && (
+            <fieldset disabled={lockedRecon}>
+              <legend className="mb-1 text-xs text-ink-2">{direction === "money_in" ? "How was it received?" : "How is it being settled?"}</legend>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {(
+                  [
+                    ["cash", "Cash, bank or wallet", direction === "money_in" ? "Money comes into one of your accounts" : "Money leaves one of your accounts"],
+                    ["ledger", "Through a ledger account", direction === "money_in" ? "No cash moves, e.g. a director collected it" : "No cash moves, e.g. a director paid"],
+                  ] as const
+                ).map(([value, title, hint]) => {
+                  const on = (value === "ledger") === byLedger;
+                  return (
+                    <label
+                      key={value}
+                      className={`flex items-start gap-2.5 rounded-md border px-3 py-2 transition-colors focus-within:ring-1 focus-within:ring-accent ${on ? "border-accent bg-selected" : "border-line-strong bg-surface"} ${lockedRecon ? "opacity-60" : on ? "cursor-pointer" : "cursor-pointer hover:bg-hover"}`}
+                    >
+                      <input type="radio" name="settle-by" checked={on} onChange={() => settleBy(value)} className="mt-0.5 accent-[var(--accent)]" />
+                      <span>
+                        <span className="block text-[13px] font-medium text-ink">{title}</span>
+                        <span className="block text-xs text-ink-2">{hint}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+          )}
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">{config.showTransferTo ? "From Account" : byLedger ? "Ledger account" : direction === "money_in" ? "Received in" : "Paid from"}</label>
+              {byLedger && (
+                <div data-field="account">
+                  <LedgerSelect accounts={ledgerOptions} value={ledgerChosen ? accountId : ""} onChange={setAccountId} disabled={lockedRecon} className={fieldErrors.accountId ? inputErrCls : inputCls} />
+                </div>
+              )}
+              {/* Only hidden, so its list is not loaded again each time the person switches back. */}
+              <div data-field={byLedger ? undefined : "account"} className={byLedger ? "hidden" : undefined}>
+                <PaymentModeSelect
+                  value={{ modeId: paymentModeId, accountId: ledgerChosen ? "" : accountId, modeName: paymentModeName }}
+                  onChange={(v) => {
+                    setPaymentModeId(v.modeId);
+                    setPaymentModeName(v.modeName ?? "");
+                    setAccountId(v.accountId);
+                  }}
+                  disabled={lockedRecon}
+                  className={fieldErrors.accountId ? inputErrCls : inputCls}
+                />
+              </div>
+            </div>
+
+            {config.showTransferTo && (
+              <div>
+                <label className="block text-xs text-gray-500 mb-1">To Account</label>
+                <select data-field="transferTo" value={transferToAccountId} onChange={(e) => setTransferToAccountId(e.target.value)} disabled={lockedRecon} className={fieldErrors.transferToAccountId ? inputErrCls : inputCls}>
+                  <option value="">Select account</option>
+                  {flatAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {paymentMethod === "cheque" && (
+              <>
+                <div>
+                  <label className="block text-xs text-gray-500 mb-1">Cheque Number</label>
+                  <input data-field="cheque" value={chequeNumber} onChange={(e) => setChequeNumber(e.target.value)} className={fieldErrors.chequeNumber ? inputErrCls : inputCls} />
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-500 mb-1">Cheque Date</label>
+                  <DatePicker value={chequeDate} onChange={(v) => setChequeDate(v)} className={inputCls} />
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-500 mb-1">Bank</label>
+                  <input value={chequeBank} onChange={(e) => setChequeBank(e.target.value)} className={inputCls} />
+                </div>
+              </>
+            )}
+            {(paymentMethod === "bank_transfer" || paymentMethod === "online" || paymentMethod === "card") && (
+              <div>
+                <label className="block text-xs text-gray-500 mb-1">Reference Number</label>
+                <input value={referenceNumber} onChange={(e) => setReferenceNumber(e.target.value)} className={inputCls} />
+              </div>
+            )}
+
             <div>
               <label className="block text-xs text-gray-500 mb-1">Amount</label>
               <AmountInput bare data-field="amount" type="number" step="0.01" min="0" disabled={lockedRecon} value={amount} onChange={(e) => (headings.length > 0 ? changeSplit(shareAcross(headings, Number(e.target.value) || 0)) : (amountAuto.current = false, setAmount(e.target.value)))} className={fieldErrors.amount ? inputErrCls : inputCls} />
             </div>
             {headings.length > 0 && <HeadSplitFields headings={headings} split={headSplit} onChange={changeSplit} inputClass={inputCls} />}
+          </div>
+
+          <div className="rounded-md bg-surface-2 px-3 py-2 text-[13px] text-ink">
+            <p className="text-xs text-ink-2">{editing ? "What this payment records" : "What will happen"}</p>
+            {[result.otherSide, result.accountSide].map((line, i) => (
+              <div key={i} className="mt-1 flex justify-between gap-4">
+                <span className="min-w-0 break-words">{line}</span>
+                <span className="shrink-0 tabular-nums">{amountNum > 0 ? <Amount value={amountNum} /> : "—"}</span>
+              </div>
+            ))}
+            {byLedger && <p className="mt-1 text-xs text-ink-2">Your cash and bank balances do not change.</p>}
           </div>
 
           <div className="grid grid-cols-2 gap-3">

@@ -1,5 +1,6 @@
-import Link from "next/link";
-import { requireTenantSession, can } from "@/lib/session";
+import { guardView } from "@/components/page-guard";
+import { AccessLink } from "@/components/access";
+import { requireTenantSession } from "@/lib/session";
 import { getRecurringExpenseHistory } from "@/lib/recurring-expenses";
 import { getExpenseCategoryAccounts } from "@/lib/ledger/expense-accounts";
 import { db } from "@/db";
@@ -21,8 +22,9 @@ const STATUS_INFO: Record<string, { tone: StatusTone; label: string }> = {
 };
 
 export default async function RecurringExpenseHistoryPage({ params }: { params: Promise<{ id: string }> }) {
+  const denied = await guardView("recurring_expenses");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "expenses", "view")) throw new Error("Not permitted");
   const { id } = await params;
 
   const history = await getRecurringExpenseHistory(session.tenantId, id);
@@ -126,9 +128,9 @@ export default async function RecurringExpenseHistoryPage({ params }: { params: 
                   </td>
                   <td className="px-2.5 py-1.5">
                     {p.expenseNumber ? (
-                      <Link href={`/reports/journal-report?q=${p.expenseNumber}&from=${p.expenseDate}&to=${p.expenseDate}`} className="text-xs font-medium text-[var(--accent-text)] hover:underline">
+                      <AccessLink hideIfBlocked href={`/reports/journal-report?q=${p.expenseNumber}&from=${p.expenseDate}&to=${p.expenseDate}`} className="text-xs font-medium text-[var(--accent-text)] hover:underline">
                         {p.expenseNumber}
-                      </Link>
+                      </AccessLink>
                     ) : (
                       <span className="text-xs text-[var(--text-secondary)]">Not yet posted</span>
                     )}

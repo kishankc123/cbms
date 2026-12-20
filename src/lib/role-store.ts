@@ -2,7 +2,7 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { invitations, memberships, roles } from "@/db/schema";
 import { logAuditEvent } from "@/lib/audit";
-import { defaultPermissionsFor, normalizePermissions, type Permissions } from "@/lib/permissions";
+import { allowsSomething, defaultPermissionsFor, normalizePermissions, type Permissions } from "@/lib/permissions";
 import { ORG_ROLES, type OrgRole } from "@/lib/roles";
 
 // Roles are kept per organization. The four standard ones (Owner, Administrator, Accountant, Staff) exist everywhere and
@@ -84,7 +84,7 @@ export async function createRole(tenantId: string, userId: string, input: RoleIn
   if (!named.name) return fail(named.error ?? "Enter the role name.");
   await ensureSystemRoles(tenantId);
   const permissions = normalizePermissions(input.permissions);
-  if (!Object.values(permissions).some((m) => Object.values(m).some(Boolean))) return fail("Allow at least one permission, or the role can't do anything.");
+  if (!allowsSomething(permissions)) return fail("Allow at least one permission, or the role can't do anything.");
 
   for (let attempt = 0; attempt < 4; attempt++) {
     const [{ n }] = await db.select({ n: sql<number>`coalesce(max(${roles.roleNumber}), 0)::int` }).from(roles).where(eq(roles.tenantId, tenantId));
@@ -110,7 +110,7 @@ export async function updateRole(tenantId: string, userId: string, roleId: strin
   if (isFixedRole(role)) return fail(`${role.name} always has full access and can't be changed.`);
 
   const permissions = normalizePermissions(input.permissions);
-  if (!Object.values(permissions).some((m) => Object.values(m).some(Boolean))) return fail("Allow at least one permission, or the role can't do anything.");
+  if (!allowsSomething(permissions)) return fail("Allow at least one permission, or the role can't do anything.");
   let name = role.name;
   if (!role.systemKey) {
     const named = cleanName(input.name);

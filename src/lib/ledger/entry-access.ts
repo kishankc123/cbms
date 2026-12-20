@@ -3,14 +3,20 @@ import { db } from "@/db";
 import { customers, journalEntries, journalLines, vendors } from "@/db/schema";
 import { getCashBankAccounts } from "./cash-bank-accounts";
 
-// Which transactions a report may open in its pop-up. Each report is allowed by its own module, and may only open the entries it
+// Which transactions a report may open in its pop-up. Each report is allowed by its own tick, and may only open the entries it
 // is about: a customer statement opens entries that touch a customer receivable account, a supplier statement ones that touch a
 // supplier payable account, the Cash and Bank books ones that touch a cash or bank account. The Ledger, Journal Report and
 // Transaction Register (chart of accounts) may open any. Plain server helper; the action checks the permission first.
 
 export type EntryScope = "ledger" | "bank" | "sales" | "purchases";
 
-export const SCOPE_MODULE: Record<EntryScope, string> = { ledger: "chart_of_accounts", bank: "bank_reconciliation", sales: "sales", purchases: "purchases" };
+/** The reports that open their entries with each scope: any one of them allows it. */
+export const SCOPE_REPORTS: Record<EntryScope, string[]> = {
+  ledger: ["ledger", "journal-report", "transaction-register"],
+  bank: ["bank-book", "cash-book"],
+  sales: ["customer-statement", "trade-receivables"],
+  purchases: ["supplier-statement", "trade-payables"],
+};
 
 async function touches(entryId: string, accountIds: string[]): Promise<boolean> {
   if (accountIds.length === 0) return false;

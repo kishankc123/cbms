@@ -37,7 +37,7 @@ export async function DashboardHeader({ name, activeFiscalYear, from, to, fiscal
         )}
       </div>
       <div className="mb-4 flex flex-col gap-2 border-b border-line sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-        <DashboardTabs compliance={compliance} />
+        <DashboardTabs compliance={compliance} only={can(session, "dashboard", "view") ? undefined : "compliance"} />
         {from && to && (
           <div className="order-first sm:order-none sm:pb-1">
             <DashboardPeriod from={from} to={to} fiscal={fiscal ?? null} />

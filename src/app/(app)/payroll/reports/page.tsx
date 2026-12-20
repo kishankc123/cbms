@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AccessLink } from "@/components/access";
 import { asc, eq } from "drizzle-orm";
 import { guardView, guardSalary } from "@/components/page-guard";
 import { PageHeader } from "@/components/ui/page-header";
@@ -64,9 +65,9 @@ export default async function PayrollReportsPage({ searchParams }: { searchParam
       <div className="flex flex-wrap gap-1.5 print:hidden">
         {REPORTS.map((r) =>
           "external" in r ? (
-            <Link key={r.key} href={r.href} className="rounded-full bg-surface-2 px-3 py-1 text-[13px] text-ink-2 hover:text-ink">
+            <AccessLink key={r.key} href={r.href} hideIfBlocked className="rounded-full bg-surface-2 px-3 py-1 text-[13px] text-ink-2 hover:text-ink">
               {r.label} ↗
-            </Link>
+            </AccessLink>
           ) : (
             <Link key={r.key} href={`/payroll/reports?report=${r.key}${fy ? `&fy=${fy}` : ""}${q.from ? `&from=${q.from}` : ""}${q.to ? `&to=${q.to}` : ""}${employeeId ? `&employee=${employeeId}` : ""}`} className={`rounded-full px-3 py-1 text-[13px] ${r.key === key ? "bg-accent text-[var(--on-accent)]" : "bg-surface-2 text-ink-2 hover:text-ink"}`}>
               {r.label}

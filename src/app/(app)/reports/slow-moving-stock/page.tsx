@@ -1,4 +1,5 @@
-import { requireTenantSession, can } from "@/lib/session";
+import { guardView } from "@/components/page-guard";
+import { requireTenantSession } from "@/lib/session";
 import { slowMovingStock } from "@/lib/inventory/slow-moving";
 import { validateADDate } from "@/lib/calendar";
 import { getFiscalRange, getReportDefaultAsOf } from "@/lib/fiscal";
@@ -10,8 +11,9 @@ const asIso = (v: string | string[] | undefined) => (typeof v === "string" && va
 const THRESHOLDS = [30, 60, 90, 180];
 
 export default async function SlowMovingStockPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const denied = await guardView("report:slow-moving-stock");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "inventory", "view")) throw new Error("Not permitted");
   const sp = await searchParams;
   const fiscal = await getFiscalRange(session.tenantId);
   const asOf = asIso(sp.to) ?? (await getReportDefaultAsOf(session.tenantId));

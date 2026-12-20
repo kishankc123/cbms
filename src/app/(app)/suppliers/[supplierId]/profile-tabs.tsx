@@ -31,7 +31,8 @@ export function ProfileTabs({
   other: number;
   outstanding: number;
   fiscalYearStartDate: string | null;
-  recon: SupplierReconStatus;
+  /** Null for someone who may not see reconciliations: the tab is left out. */
+  recon: SupplierReconStatus | null;
   canReconcile: boolean;
 }) {
   const [tab, setTab] = useState<TabId>("details");
@@ -39,7 +40,7 @@ export function ProfileTabs({
   return (
     <div className="space-y-4">
       <div className="flex gap-1 overflow-x-auto border-b border-line">
-        {TABS.map((t) => (
+        {TABS.filter((t) => recon || t.id !== "reconciliation").map((t) => (
           <button
             key={t.id}
             type="button"
@@ -55,7 +56,7 @@ export function ProfileTabs({
         <DetailsPanel supplier={supplier} purchases={purchases} paid={paid} other={other} outstanding={outstanding} />
       )}
       {tab === "history" && <HistoryPanel supplierId={supplier.id} fiscalYearStartDate={fiscalYearStartDate} />}
-      {tab === "reconciliation" && <ReconciliationPanel supplierId={supplier.id} status={recon} canReconcile={canReconcile} />}
+      {tab === "reconciliation" && recon && <ReconciliationPanel supplierId={supplier.id} status={recon} canReconcile={canReconcile} />}
     </div>
   );
 }

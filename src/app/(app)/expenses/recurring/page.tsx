@@ -1,7 +1,8 @@
+import { guardView } from "@/components/page-guard";
 import { eq, asc } from "drizzle-orm";
 import { db } from "@/db";
 import { vendors, accounts } from "@/db/schema";
-import { requireTenantSession, can } from "@/lib/session";
+import { requireTenantSession } from "@/lib/session";
 import { getExpenseCategoryAccounts } from "@/lib/ledger/expense-accounts";
 import { getCashBankAccounts } from "@/lib/ledger/cash-bank-accounts";
 import { listRecurringExpenses, getRecurringExpenseSummary } from "@/lib/recurring-expenses";
@@ -12,8 +13,9 @@ import { RecurringEngineRunner } from "./recurring-engine-runner";
 
 
 export default async function RecurringExpensesPage() {
+  const denied = await guardView("recurring_expenses");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "expenses", "view")) throw new Error("Not permitted");
 
   const [recurringRows, vendorList, categoryAccounts, cashBankAccounts, summary] = await Promise.all([
     listRecurringExpenses(session.tenantId),

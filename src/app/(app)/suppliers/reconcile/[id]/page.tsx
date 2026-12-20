@@ -15,7 +15,7 @@ import { loadReportHeader } from "@/lib/report-header";
 import { ReconcileDetail } from "./reconcile-detail";
 
 export default async function ReconciliationPage({ params }: { params: Promise<{ id: string }> }) {
-  const denied = await guardView("purchases");
+  const denied = await guardView("supplier_reconcile");
   if (denied) return denied;
   const { id } = await params;
   const session = await requireTenantSession();
@@ -29,7 +29,7 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
   }
 
   // What the bill and payment forms need, only for someone who may use them on a reconciliation still open.
-  const open = d.recon.status !== "reconciled" && can(session, "purchases", "edit");
+  const open = d.recon.status !== "reconciled" && can(session, "supplier_reconcile", "edit");
   const expenseForm =
     open && can(session, "expenses", "create")
       ? await Promise.all([
@@ -71,8 +71,8 @@ export default async function ReconciliationPage({ params }: { params: Promise<{
         unresolved={d.unresolved}
         suggested={d.suggested}
         stale={d.stale}
-        canEdit={can(session, "purchases", "edit")}
-        canDelete={can(session, "purchases", "delete")}
+        canEdit={can(session, "supplier_reconcile", "edit")}
+        canDelete={can(session, "supplier_reconcile", "delete")}
         canReopen={isOrgAdmin(session.role)}
         header={header}
         signedOffAt={d.recon.signedOffAt ? d.recon.signedOffAt.toISOString().slice(0, 10) : ""}

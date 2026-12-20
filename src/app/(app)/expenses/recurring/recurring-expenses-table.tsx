@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { Plus, Repeat } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useCan } from "@/components/access";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatStrip } from "@/components/ui/stat-strip";
 import { Amount, DataTable, Td, Th, Tr } from "@/components/ui/data-table";
@@ -69,6 +70,9 @@ export function RecurringExpensesTable({
   categoryAccounts: CategoryAccount[];
   cashBankAccounts: CashBankGroup[];
 }) {
+  const can = useCan();
+  const canCreate = can("recurring_expenses", "create");
+  const canEdit = can("recurring_expenses", "edit");
   const [editing, setEditing] = useState<InitialRecurringExpense | null>(null);
   const [creating, setCreating] = useState(false);
 
@@ -77,9 +81,9 @@ export function RecurringExpensesTable({
       <PageHeader
         title="Recurring expenses"
         description="Rent, subscriptions, and other expenses that repeat on a schedule."
-        back={{ href: "/expenses", label: "Back to One-off Expenses" }}
+        back={can("expenses", "view") ? { href: "/expenses", label: "Back to One-off Expenses" } : undefined}
         primary={
-          <Button variant="primary" icon={<Plus size={14} />} onClick={() => setCreating(true)}>
+          canCreate && <Button variant="primary" icon={<Plus size={14} />} onClick={() => setCreating(true)}>
             New recurring expense
           </Button>
         }
@@ -145,10 +149,12 @@ export function RecurringExpensesTable({
                     <Link href={`/expenses/recurring/${row.id}`} className="text-xs font-medium text-accent-text hover:underline">
                       History
                     </Link>
-                    <button type="button" onClick={() => setEditing(row.raw)} className="text-xs font-medium text-accent-text hover:underline">
-                      Edit
-                    </button>
-                    <LifecycleActions id={row.id} status={row.status} />
+                    {canEdit && (
+                      <button type="button" onClick={() => setEditing(row.raw)} className="text-xs font-medium text-accent-text hover:underline">
+                        Edit
+                      </button>
+                    )}
+                    {canEdit && <LifecycleActions id={row.id} status={row.status} />}
                   </div>
                 </Td>
               </Tr>
@@ -162,7 +168,7 @@ export function RecurringExpensesTable({
           title="No recurring expenses yet"
           description="Add rent, subscriptions, or other regular expenses and they will be recorded on schedule."
           action={
-            <Button variant="primary" icon={<Plus size={14} />} onClick={() => setCreating(true)}>
+            canCreate && <Button variant="primary" icon={<Plus size={14} />} onClick={() => setCreating(true)}>
               New recurring expense
             </Button>
           }

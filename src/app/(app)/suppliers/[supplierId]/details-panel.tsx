@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { updateSupplier, deleteSupplier } from "../actions";
 import { SupplierFormModal } from "../supplier-form-modal";
+import { useCan } from "@/components/access";
 import { ConfirmForm } from "@/components/ui/confirm-dialog";
 import { payeeTypeLabel } from "@/lib/compliance/platform-tax-rate-types";
 
@@ -30,6 +31,7 @@ export function DetailsPanel({
   other: number;
   outstanding: number;
 }) {
+  const can = useCan();
   const [deleting, setDeleting] = useState(false);
   const fmt = (n: number) => Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2 });
   // Accounts Payable is a liability — a positive balance (money we owe) is a
@@ -39,7 +41,7 @@ export function DetailsPanel({
   return (
     <div className="space-y-4">
       <div className="flex justify-end gap-3">
-        <SupplierFormModal
+        {can("suppliers", "edit") && <SupplierFormModal
           title="Edit supplier"
           action={updateSupplier}
           supplierId={supplier.id}
@@ -49,13 +51,13 @@ export function DetailsPanel({
               Edit
             </button>
           )}
-        />
-        <ConfirmForm confirm={`Delete ${supplier.name}? This cannot be undone.`} confirmOptions={{ confirmLabel: "Delete", danger: true }} onConfirmed={() => setDeleting(true)} action={deleteSupplier}>
+        />}
+        {can("suppliers", "delete") && <ConfirmForm confirm={`Delete ${supplier.name}? This cannot be undone.`} confirmOptions={{ confirmLabel: "Delete", danger: true }} onConfirmed={() => setDeleting(true)} action={deleteSupplier}>
           <input type="hidden" name="supplierId" value={supplier.id} />
           <button type="submit" disabled={deleting} className="text-sm text-red-600 hover:underline disabled:opacity-40">
             Delete
           </button>
-        </ConfirmForm>
+        </ConfirmForm>}
       </div>
 
       <div className="grid grid-cols-3 gap-4 rounded-lg border border-gray-200 bg-white p-5">

@@ -1,4 +1,5 @@
-import { requireTenantSession, can } from "@/lib/session";
+import { guardView } from "@/components/page-guard";
+import { requireTenantSession } from "@/lib/session";
 import { clampToBooksStart, getBooksStart } from "@/lib/ledger/books-start";
 import { seriesProfitAndLoss } from "@/lib/ledger/pnl-series";
 import { withTotalOf } from "@/lib/ledger/pnl-series-rules";
@@ -25,8 +26,9 @@ const asIso = (v: string | string[] | undefined) => (typeof v === "string" && va
 
 /** Profit & Loss, Balance Sheet, Trial Balance and Cash Flow for one fiscal quarter, one printed page each, with the same header. */
 export default async function QuarterlyPackPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const denied = await guardView("report:quarterly-pack");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "chart_of_accounts", "view")) throw new Error("Not permitted");
   const sp = await searchParams;
   const cal = session.calendar;
   const today = todayIso();

@@ -1,5 +1,6 @@
+import { guardView } from "@/components/page-guard";
 import Link from "next/link";
-import { requireTenantSession, can } from "@/lib/session";
+import { requireTenantSession } from "@/lib/session";
 import { payrollSummary } from "@/lib/payroll/payroll-summary";
 import { validateADDate } from "@/lib/calendar";
 import { getFiscalRange, getActiveFiscalYear, fiscalYearDefaultRange } from "@/lib/fiscal";
@@ -12,8 +13,9 @@ const asIso = (v: string | string[] | undefined) => (typeof v === "string" && va
 const fmt = (n: number) => n.toFixed(2);
 
 export default async function PayrollSummaryPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const denied = await guardView("report:payroll-summary");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "payroll", "view") || !can(session, "payroll", "view_salary")) throw new Error("Not permitted");
   const sp = await searchParams;
   const [fiscal, activeFiscalYear] = await Promise.all([getFiscalRange(session.tenantId), getActiveFiscalYear(session.tenantId)]);
   const dflt = fiscalYearDefaultRange(activeFiscalYear, session.calendar);

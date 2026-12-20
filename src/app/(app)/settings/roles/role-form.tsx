@@ -5,8 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useProblem, type FieldRules } from "@/components/problem-dialog";
 import { ConfirmDialog } from "../../sales/confirm-dialog";
-import { ACTION_LABEL, PERMISSION_ACTIONS, type ExtraPermission, type Permissions, type PermissionAction } from "@/lib/permissions";
+import { emptyPermissions, type Permissions } from "@/lib/permissions";
 import { removeRole, resetRole, saveRole, type RoleEditor } from "./actions";
+import { PermissionMatrix } from "./permission-matrix";
+import { MenuPreview } from "./menu-preview";
 import { settingsButton, settingsInput, settingsLabel } from "../ui";
 
 const SERVER_RULES: FieldRules = [
@@ -25,59 +27,6 @@ export function RoleForm({ editor }: { editor: RoleEditor }) {
   const [perms, setPerms] = useState<Permissions>(editor.initial.permissions);
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState<"delete" | "reset" | null>(null);
-
-  const has = (m: string, a: PermissionAction | ExtraPermission) => Boolean(perms[m]?.[a]);
-
-  function set(module: string, action: PermissionAction, on: boolean) {
-    setPerms((prev) => {
-      const def = editor.catalog.find((m) => m.key === module)!;
-      const row = { ...(prev[module] ?? {}) };
-      row[action] = on;
-      // Any action needs View, and taking View away takes everything else with it.
-      if (on && action !== "view" && def.actions.includes("view")) row.view = true;
-      if (!on && action === "view") {
-        for (const a of def.actions) row[a] = false;
-        for (const e of def.extras ?? []) row[e.key] = false;
-      }
-      return { ...prev, [module]: row };
-    });
-  }
-
-  // A special permission (such as seeing salary amounts) needs View, like any other action.
-  function setExtra(module: string, key: ExtraPermission, on: boolean) {
-    setPerms((prev) => {
-      const row = { ...(prev[module] ?? {}) };
-      row[key] = on;
-      if (on) row.view = true;
-      return { ...prev, [module]: row };
-    });
-  }
-
-  function setRow(module: string, on: boolean) {
-    const def = editor.catalog.find((m) => m.key === module)!;
-    setPerms((prev) => ({ ...prev, [module]: Object.fromEntries([...def.actions, ...(def.extras ?? []).map((e) => e.key)].map((a) => [a, on])) }));
-  }
-
-  function setColumn(action: PermissionAction, on: boolean) {
-    setPerms((prev) => {
-      const next: Permissions = { ...prev };
-      for (const m of editor.catalog) {
-        if (!m.actions.includes(action)) continue;
-        const row = { ...(next[m.key] ?? {}) };
-        row[action] = on;
-        if (on && action !== "view") row.view = true;
-        if (!on && action === "view") {
-          for (const a of m.actions) row[a] = false;
-          for (const e of m.extras ?? []) row[e.key] = false;
-        }
-        next[m.key] = row;
-      }
-      return next;
-    });
-  }
-
-  const rowAll = (m: (typeof editor.catalog)[number]) => m.actions.every((a) => has(m.key, a)) && (m.extras ?? []).every((e) => has(m.key, e.key));
-  const colAll = (a: PermissionAction) => editor.catalog.filter((m) => m.actions.includes(a)).every((m) => has(m.key, a));
 
   async function save() {
     setSaving(true);
@@ -140,7 +89,7 @@ export function RoleForm({ editor }: { editor: RoleEditor }) {
               defaultValue=""
               onChange={(e) => {
                 const src = editor.copyOptions.find((o) => o.id === e.target.value);
-                if (src) setPerms(src.permissions);
+                setPerms(src ? src.permissions : emptyPermissions());
               }}
             >
               <option value="">Nothing (start empty)</option>
@@ -156,55 +105,15 @@ export function RoleForm({ editor }: { editor: RoleEditor }) {
 
       {readOnly && <p className="max-w-3xl rounded bg-[var(--surface-muted-bg)] px-3 py-2 text-sm text-[var(--text-secondary)]">{role?.name} always has full access to everything, so there is nothing to adjust.</p>}
 
-      <section data-field="matrix" className="overflow-x-auto rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)]">
-        <table className="w-full text-sm">
-          <thead className="text-left text-xs text-ink-2 [&_th]:whitespace-nowrap [&_th]:border-b [&_th]:border-line [&_th]:bg-app">
-            <tr>
-              <th className="px-2.5 py-1.5 font-medium">Module</th>
-              {PERMISSION_ACTIONS.map((a) => (
-                <th key={a} className="px-3 py-2 text-center font-medium">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5">
-                    <input type="checkbox" disabled={readOnly} checked={colAll(a)} onChange={(e) => setColumn(a, e.target.checked)} />
-                    {ACTION_LABEL[a]}
-                  </label>
-                </th>
-              ))}
-              <th className="px-3 py-2 text-center font-medium">All</th>
-            </tr>
-          </thead>
-          <tbody>
-            {editor.catalog.map((m) => (
-              <tr key={m.key} className="border-b border-line transition-colors hover:bg-hover">
-                <td className="px-2.5 py-1.5">
-                  <p className="font-medium text-[var(--text-primary)]">{m.label}</p>
-                  <p className="text-xs text-[var(--text-secondary)]">{m.description}</p>
-                  {(m.extras ?? []).map((e) => (
-                    <label key={e.key} className="mt-1.5 flex cursor-pointer items-center gap-1.5 text-xs text-[var(--text-primary)]" title={e.help}>
-                      <input type="checkbox" disabled={readOnly} checked={has(m.key, e.key)} onChange={(ev) => setExtra(m.key, e.key, ev.target.checked)} aria-label={`${m.label}: ${e.label}`} />
-                      {e.label}
-                    </label>
-                  ))}
-                </td>
-                {PERMISSION_ACTIONS.map((a) => (
-                  <td key={a} className="px-3 py-2 text-center">
-                    {m.actions.includes(a) ? (
-                      <input type="checkbox" disabled={readOnly} checked={has(m.key, a)} onChange={(e) => set(m.key, a, e.target.checked)} title={m.help?.[a] ?? ACTION_LABEL[a]} aria-label={`${m.label}: ${ACTION_LABEL[a]}`} />
-                    ) : (
-                      <span className="text-[var(--text-secondary)] opacity-40">—</span>
-                    )}
-                  </td>
-                ))}
-                <td className="px-3 py-2 text-center">
-                  <input type="checkbox" disabled={readOnly} checked={rowAll(m)} onChange={(e) => setRow(m.key, e.target.checked)} aria-label={`${m.label}: everything`} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-      <p className="max-w-3xl text-xs text-[var(--text-secondary)]">
-        Hover a tick for what it allows. Void covers cancelling or reversing a transaction; Delete covers removing records such as customers or accounts. Any action needs View. Changes apply to everyone with this role straight away.
-      </p>
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_230px]">
+        <div className="min-w-0 space-y-2">
+          <PermissionMatrix permissions={perms} onChange={setPerms} hidden={editor.hidden} readOnly={readOnly} />
+          <p className="text-xs text-ink-2">
+            Open Suppliers, Expenses or Reports to choose single screens. Any action needs View. Hover a tick for what it allows. Changes apply to everyone with this role straight away.
+          </p>
+        </div>
+        <MenuPreview role={readOnly ? "owner" : "staff"} permissions={perms} menu={editor.menu} />
+      </div>
 
       <div className="flex flex-wrap items-center gap-3">
         {!readOnly && (

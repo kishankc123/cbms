@@ -9,7 +9,7 @@ import { LEDGER_PAGE } from "./ledger-page-size";
 
 // A ledger read a page at a time must say exactly what the whole ledger says.
 let org: Awaited<ReturnType<typeof createTempOrg>>;
-let permissions: string[] = ["chart_of_accounts", "bank_reconciliation"];
+let permissions: string[] = ["report:ledger", "report:bank-book", "report:cash-book"];
 vi.mock("@/lib/session", () => ({
   requireTenantSession: async () => ({ userId: org.userId, tenantId: org.tenantId, role: "staff", permissions: {}, calendar: "AD" }),
   can: (_s: unknown, module: string) => permissions.includes(module),
@@ -90,7 +90,7 @@ describe("a ledger a page at a time", () => {
     expect(more.lines).toHaveLength(LEDGER_PAGE);
     expect((await getLedgerLines({ book: "ledger", accountId: cash, from, to }, { showReversed: false, offset: 0, all: true })).lines).toHaveLength(more.count);
     await expect(getLedgerLines({ book: "bank", accountId: cash, from, to }, { showReversed: false, offset: 0 })).rejects.toThrow(/Not permitted/);
-    permissions = ["bank_reconciliation"];
+    permissions = ["report:cash-book"];
     await expect(getLedgerLines({ book: "ledger", accountId: cash, from, to }, { showReversed: false, offset: 0 })).rejects.toThrow(/Not permitted/);
     expect((await getLedgerLines({ book: "cash", accountId: null, from, to }, { showReversed: false, offset: 0 })).lines).toHaveLength(LEDGER_PAGE);
   });

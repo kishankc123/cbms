@@ -32,12 +32,12 @@ export type StateAction = "seen" | "unseen" | "snooze1" | "snooze7";
 
 /** The module whose View a person needs to be shown each kind of notification. "payroll" kinds also need to see salary amounts. */
 export const NOTIF_MODULE: Record<string, { module: string; salary?: boolean }> = {
-  trial_balance: { module: "chart_of_accounts" },
+  trial_balance: { module: "report:trial-balance" },
   draft_invoices: { module: "sales" },
   draft_bills: { module: "purchases" },
   details_pending: { module: "purchases" },
   negative_stock: { module: "inventory" },
-  overdue_receivables: { module: "sales" },
+  overdue_receivables: { module: "report:receivable-ageing" },
   cheques_due: { module: "payments" },
   received_cheques_ready: { module: "payments" },
   bank_unmatched: { module: "bank_reconciliation" },

@@ -1,4 +1,9 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { NoAccess } from "@/components/page-guard";
+import { canOpenHref, firstPage, visibleNav } from "@/lib/navigation";
+import { getTrackInventory } from "@/lib/inventory/stock";
+import { projectsEnabled } from "@/lib/projects/tags";
 import { Suspense } from "react";
 import { SalesPaidPanel, SalesPaidPlaceholder } from "./sales-paid-panel";
 import { requireTenantSession, requireUserSession, can } from "@/lib/session";
@@ -34,6 +39,12 @@ const NEEDS_ATTENTION_TONE: Record<"critical" | "action", { tone: StatusTone; la
 
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const session = await requireTenantSession();
+  // Signing in lands here: a role without the Dashboard starts on the first page of its own menu instead.
+  if (!can(session, "dashboard", "view")) {
+    const first = firstPage(visibleNav(session, { trackInventory: await getTrackInventory(session.tenantId), projectsOn: await projectsEnabled(session.tenantId) }));
+    if (first) redirect(first);
+    return <NoAccess />;
+  }
   const user = await requireUserSession();
   const sp = await searchParams;
 
@@ -84,7 +95,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <ul className="divide-y divide-[var(--border)] border-y border-line">
             {attention.map((item) => {
               const { tone, label } = NEEDS_ATTENTION_TONE[item.severity];
-              const href = NEEDS_ATTENTION_HREF[item.id];
+              const to = NEEDS_ATTENTION_HREF[item.id];
+              const href = to && canOpenHref(session, to) ? to : null;
               return (
                 <li key={item.id} className="flex items-center justify-between gap-3 py-2">
                   <div className="min-w-0">

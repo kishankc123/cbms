@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { and, asc, desc, eq, gte, lte, or, ilike, inArray, ne } from "drizzle-orm";
 import { db } from "@/db";
+import { listSettlementAccounts } from "@/lib/ledger/settlement-accounts";
 import { exportDateColumns, exportDateHeaders, type DateDisplayMode } from "@/lib/calendar";
 import {
   payments,
@@ -390,7 +391,10 @@ export async function getPaymentDetail(paymentId: string) {
     };
   });
 
-  const accountRows = await db.select({ id: accounts.id, code: accounts.code, name: accounts.name }).from(accounts).where(eq(accounts.tenantId, session.tenantId));
+  const [accountRows, ledgerAccounts] = await Promise.all([
+    db.select({ id: accounts.id, code: accounts.code, name: accounts.name }).from(accounts).where(eq(accounts.tenantId, session.tenantId)),
+    payment.paymentModeId ? [] : listSettlementAccounts(session.tenantId),
+  ]);
   const accountNameById = Object.fromEntries(accountRows.map((a) => [a.id, `${a.code} — ${a.name}`]));
 
   let journalLinesOut: { accountName: string; debit: number; credit: number }[] = [];
@@ -421,6 +425,8 @@ export async function getPaymentDetail(paymentId: string) {
     amount: Number(payment.amount),
     party: partyNameFor(payment),
     accountName: accountNameById[payment.accountId] ?? "—",
+    /** Settled through a ledger account: no cash or bank moved. */
+    viaLedger: ledgerAccounts.some((a) => a.id === payment.accountId),
     transferToAccountName: payment.transferToAccountId ? accountNameById[payment.transferToAccountId] ?? "—" : null,
     allocations: allocationDetails,
     journalLines: journalLinesOut,

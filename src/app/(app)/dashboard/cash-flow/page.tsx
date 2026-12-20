@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { AccessLink } from "@/components/access";
 import { guardView } from "@/components/page-guard";
 import { requireTenantSession, requireUserSession } from "@/lib/session";
 import { validateADDate } from "@/lib/calendar";
@@ -14,7 +14,7 @@ const asIso = (v: string | string[] | undefined) => (typeof v === "string" && va
 const isGrain = (v: string | string[] | undefined): v is Grain => v === "day" || v === "week" || v === "month";
 
 export default async function CashFlowTab({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const denied = await guardView("chart_of_accounts");
+  const denied = (await guardView("dashboard")) ?? (await guardView("chart_of_accounts"));
   if (denied) return denied;
   const session = await requireTenantSession();
   const user = await requireUserSession();
@@ -120,9 +120,9 @@ export default async function CashFlowTab({ searchParams }: { searchParams: Prom
         </ul>
         <p className="mt-2">
           The indirect Cash Flow Statement, which starts from profit, is in{" "}
-          <Link href="/reports" className="text-accent-text hover:underline">
+          <AccessLink href="/reports" className="text-accent-text hover:underline">
             Reports
-          </Link>
+          </AccessLink>
           .
         </p>
       </details>

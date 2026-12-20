@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import Link from "next/link";
+import { AccessLink } from "@/components/access";
 import { ChevronRight } from "lucide-react";
 import { D } from "@/components/calendar/date-text";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
@@ -83,9 +83,9 @@ export function PartyRows({ parties, today, side, bucket, empty }: { parties: Up
                   </ul>
                 )}
                 {typeof loaded === "object" && loaded.hasMore && <p className="pt-1 text-xs text-ink-2">Showing the first {loaded.items.length}. The ledger has the rest.</p>}
-                <Link href={ledgerHref(p)} className="mt-1.5 inline-block text-xs font-medium text-accent-text hover:underline">
+                <AccessLink hideIfBlocked href={ledgerHref(p)} className="mt-1.5 inline-block text-xs font-medium text-accent-text hover:underline">
                   {p.kind === "payee" ? "Open Expenses →" : "Open ledger →"}
-                </Link>
+                </AccessLink>
               </div>
             </details>
           </li>

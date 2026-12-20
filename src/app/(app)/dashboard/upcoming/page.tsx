@@ -16,7 +16,7 @@ import { D } from "@/components/calendar/date-text";
 const asIso = (v: string | string[] | undefined) => (typeof v === "string" && validateADDate(v) ? v : null);
 
 export default async function UpcomingTab({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const denied = await guardView("chart_of_accounts");
+  const denied = (await guardView("dashboard")) ?? (await guardView("chart_of_accounts"));
   if (denied) return denied;
   const session = await requireTenantSession();
   const user = await requireUserSession();
