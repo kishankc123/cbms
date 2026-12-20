@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useProblem } from "@/components/problem-dialog";
+import { RowMenu } from "@/components/row-menu";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ConfirmDialog } from "../../sales/confirm-dialog";
 import { removeRole, type RolesList } from "./actions";
@@ -11,7 +12,6 @@ import { removeRole, type RolesList } from "./actions";
 export function RolesTable({ roles }: { roles: RolesList }) {
   const router = useRouter();
   const { report, reportError, dialog } = useProblem();
-  const [menu, setMenu] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<RolesList[number] | null>(null);
 
   async function confirmDelete() {
@@ -57,32 +57,15 @@ export function RolesTable({ roles }: { roles: RolesList }) {
               <td className="px-2.5 py-1.5">
                 <StatusPill tone={r.isActive ? "success" : "pending"}>{r.isActive ? "Active" : "Inactive"}</StatusPill>
               </td>
-              <td className="relative px-2">
-                <button type="button" aria-label="Actions" onClick={() => setMenu(menu === r.id ? null : r.id)} className="rounded px-2 py-1 text-[var(--text-secondary)] hover:bg-[var(--surface-muted-bg)]">
-                  ⋮
-                </button>
-                {menu === r.id && (
-                  <div className="absolute right-2 top-9 z-10 w-40 rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] py-1 text-sm shadow-lg">
-                    <Link href={`/settings/roles/${r.id}`} className="block px-3 py-1.5 hover:bg-[var(--surface-muted-bg)]">
-                      {r.fixed ? "View" : "Edit"}
-                    </Link>
-                    <Link href={`/settings/roles/new?copy=${r.id}`} className="block px-3 py-1.5 hover:bg-[var(--surface-muted-bg)]">
-                      Duplicate
-                    </Link>
-                    {!r.isSystem && (
-                      <button
-                        type="button"
-                        className="block w-full px-3 py-1.5 text-left text-red-600 hover:bg-[var(--surface-muted-bg)]"
-                        onClick={() => {
-                          setMenu(null);
-                          setDeleting(r);
-                        }}
-                      >
-                        Delete
-                      </button>
-                    )}
-                  </div>
-                )}
+              <td className="px-2 text-right">
+                <RowMenu
+                  label={`Actions for ${r.name}`}
+                  items={[
+                    { label: r.fixed ? "View" : "Edit", onClick: () => router.push(`/settings/roles/${r.id}`) },
+                    { label: "Duplicate", onClick: () => router.push(`/settings/roles/new?copy=${r.id}`) },
+                    { label: "Delete", danger: true, hidden: r.isSystem, onClick: () => setDeleting(r) },
+                  ]}
+                />
               </td>
             </tr>
           ))}
