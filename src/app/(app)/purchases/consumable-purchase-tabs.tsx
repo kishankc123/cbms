@@ -1,109 +1,68 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { BillsTable } from "./bills-table";
+import { BillsTable, type BillsView } from "./bills-table";
 import { ConsumablePurchaseForm } from "./consumable-purchase-form";
 import { EditCashBillModal } from "./edit-cash-bill-modal";
 import { ConfirmDialog } from "../sales/confirm-dialog";
 import { ImportPurchases } from "./import/import-purchases";
-
-type Vendor = { id: string; name: string };
-type Account = { id: string; code: string; name: string };
-type CashBankGroup = { id: string; code: string; name: string; children: { id: string; code: string; name: string }[] };
-type Bill = {
-  id: string;
-  billNumber: string;
-  vendorId: string | null;
-  description: string | null;
-  billDate: string;
-  total: string;
-  status: string;
-};
+import { TableSkeleton } from "@/components/ui/skeleton";
+import { Tabs } from "@/components/ui/tabs";
+import { useKept, useViewParam } from "@/components/ui/use-view-param";
+import type { ConsumableFormData } from "@/lib/purchases/form-data";
 
 const TABS = [
   { id: "invoices", label: "Invoices" },
   { id: "add", label: "Add New" },
   { id: "import", label: "Import Purchases" },
 ] as const;
+export type ConsumableView = (typeof TABS)[number]["id"];
 
-type TabId = (typeof TABS)[number]["id"];
-
-export function ConsumablePurchaseTabs({
-  vendors,
-  bills,
-  yearNote,
-  paymentModes,
-  categoryAccounts,
-  editCategoryAccounts,
-  cashBankAccounts,
-  vendorBalances,
-  vatRate,
-  stockItemNames,
-}: {
-  vendors: Vendor[];
-  bills: Bill[];
-  /** Says which fiscal year the list shows. */
-  yearNote?: ReactNode;
-  paymentModes: Record<string, string[]>;
-  categoryAccounts: Account[];
-  /** For editing: also the Purchases accounts, which bills recorded by amount earlier are booked to. */
-  editCategoryAccounts: Account[];
-  cashBankAccounts: CashBankGroup[];
-  vendorBalances: Record<string, number>;
-  vatRate: number;
-  /** Items whose stock is kept: a line naming one gets a note. */
-  stockItemNames: string[];
-}) {
-  const [tab, setTab] = useState<TabId>("invoices");
+/** The server sends only what the open tab needs: the list for Invoices, the form's choices for Add New. */
+export function ConsumablePurchaseTabs({ view, list, yearNote, form }: { view: ConsumableView; list: BillsView | null; /** Says which fiscal year the list shows. */ yearNote?: ReactNode; form: ConsumableFormData | null }) {
+  const [tab, openTab] = useViewParam<ConsumableView>(view);
+  const shownList = useKept(list);
   const [editingBillId, setEditingBillId] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [pendingTab, setPendingTab] = useState<TabId | null>(null);
+  const [pendingTab, setPendingTab] = useState<ConsumableView | null>(null);
 
-  function handleTabClick(next: TabId) {
+  function handleTabClick(next: ConsumableView) {
     if (next === tab) return;
     if (dirty) {
       setPendingTab(next);
       return;
     }
-    setTab(next);
+    openTab(next);
   }
 
   function confirmDiscardAndSwitch() {
-    if (pendingTab) setTab(pendingTab);
+    if (pendingTab) openTab(pendingTab);
     setPendingTab(null);
     setDirty(false);
   }
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-1 overflow-x-auto border-b border-line">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => handleTabClick(t.id)}
-            className={`relative inline-flex h-9 items-center whitespace-nowrap border-b-2 px-3 text-[13px] transition-colors ${tab === t.id ? "border-accent font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink"}`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <Tabs items={TABS.map((t) => ({ ...t }))} value={tab} onChange={(id) => handleTabClick(id as ConsumableView)} />
 
       {tab === "invoices" && yearNote}
-      {tab === "invoices" && <BillsTable vendors={vendors} bills={bills} paymentModes={paymentModes} onEdit={setEditingBillId} />}
+      {tab === "invoices" && (shownList ? <BillsTable {...shownList} onEdit={setEditingBillId} /> : <TableSkeleton rows={10} />)}
       {tab === "import" && <ImportPurchases />}
-      {tab === "add" && (
-        <ConsumablePurchaseForm
-          vendors={vendors}
-          categoryAccounts={categoryAccounts}
-          cashBankAccounts={cashBankAccounts}
-          vendorBalances={vendorBalances}
-          vatRate={vatRate}
-          stockItemNames={stockItemNames}
-          onDirtyChange={setDirty}
-          onFinished={() => setTab("invoices")}
-        />
-      )}
+      {tab === "add" &&
+        (form ? (
+          <ConsumablePurchaseForm
+            vendors={form.vendors}
+            categoryAccounts={form.categoryAccounts}
+            cashBankAccounts={form.cashBankAccounts}
+            vendorBalances={form.vendorBalances}
+            vatRate={form.vatRate}
+            stockItemNames={form.stockItemNames}
+            onDirtyChange={setDirty}
+            onFinished={() => openTab("invoices")}
+          />
+        ) : (
+          <TableSkeleton />
+        ))}
 
       {pendingTab && (
         <ConfirmDialog
@@ -113,18 +72,7 @@ export function ConsumablePurchaseTabs({
         />
       )}
 
-      {editingBillId && (
-        <EditCashBillModal
-          billId={editingBillId}
-          vendors={vendors}
-          categoryAccounts={editCategoryAccounts}
-          cashBankAccounts={cashBankAccounts}
-          vendorBalances={vendorBalances}
-          vatRate={vatRate}
-          stockItemNames={stockItemNames}
-          onClose={() => setEditingBillId(null)}
-        />
-      )}
+      {editingBillId && <EditCashBillModal billId={editingBillId} onClose={() => setEditingBillId(null)} />}
     </div>
   );
 }

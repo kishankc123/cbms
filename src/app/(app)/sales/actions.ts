@@ -24,6 +24,7 @@ import { recalculateAfter } from "@/lib/inventory/recalc";
 import { assertPeriodOpen } from "@/lib/compliance/period-lock";
 import { resettleParty } from "@/lib/ledger/party-settlement";
 import { salesVatRate } from "@/lib/sales/vat";
+import { getSalesFormData } from "@/lib/sales/entry-data";
 import { assertRevenueAccount, getRevenueAccounts, resolveRevenueLines } from "@/lib/sales/revenue-accounts";
 import { assertSettlementAccounts, assertNoLaterPayments } from "@/lib/ledger/account-guards";
 import { todayIso } from "@/lib/calendar";
@@ -239,6 +240,14 @@ export type SingleInvoiceEditLine = {
   /** A project of this line's own; blank, it follows the invoice's. */
   projectId?: string | null;
 };
+
+/** The invoice, and the customers, items and accounts its form offers, read side by side in one request when it is opened for editing. */
+export async function openSalesInvoiceForEdit(invoiceId: string) {
+  const session = await requireTenantSession();
+  if (!can(session, "sales", "edit")) throw new Error("Not permitted");
+  const [invoice, options] = await Promise.all([getSalesInvoiceForEdit(invoiceId), getSalesFormData(session.tenantId)]);
+  return { invoice, options };
+}
 
 /** The revenue accounts an invoice can be booked to (lowest level only), for the pickers on the invoice forms. */
 export async function getRevenueAccountOptions() {

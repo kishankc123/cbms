@@ -116,7 +116,7 @@ export const purchaseBills = pgTable("purchase_bills", {
   importId: uuid("import_id").references(() => purchaseImports.id),
   /** The project this bill is a cost of, when project accounting is used. */
   projectId: uuid("project_id").references(() => projects.id),
-}, (t) => [index("purchase_bills_tenant_due").on(t.tenantId, t.dueDate)]);
+}, (t) => [index("purchase_bills_tenant_due").on(t.tenantId, t.dueDate), index("purchase_bills_tenant_date").on(t.tenantId, t.billDate)]);
 
 // A purchase return (credit note for the supplier): goods sent back to them. Mirrors a stockable
 // purchase invoice in shape, but reduces what we owe the supplier.

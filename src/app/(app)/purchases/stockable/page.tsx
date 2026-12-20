@@ -1,21 +1,14 @@
 import { guardView } from "@/components/page-guard";
-import { and, eq, asc, desc } from "drizzle-orm";
-import { db } from "@/db";
-import { getCurrentTaxRate } from "@/lib/compliance/tax-rates";
-import { paymentModesByBill } from "@/lib/purchases/bill-payment-modes";
-import { vendors, purchaseBills, items } from "@/db/schema";
-import { requireTenantSession } from "@/lib/session";
-import { PageHeader } from "@/components/ui/page-header";
-import { getCashBankAccounts } from "@/lib/ledger/cash-bank-accounts";
-import { getActiveFiscalYear } from "@/lib/fiscal";
-import { splitByYear, yearViewOf } from "@/lib/fiscal-view";
 import { FiscalYearNote } from "@/components/fiscal-year-note";
-import { StockableTabs } from "../stockable-tabs";
+import { PageHeader } from "@/components/ui/page-header";
 import { getTrackInventory } from "@/lib/inventory/stock";
-import { ensurePurchaseGroups, getPurchaseGroups } from "@/lib/ledger/cost-groups";
-import { lastGroupBySupplier } from "@/lib/ledger/purchase-group-rules";
+import { BILL_LIST, parseListQuery, type ListParams } from "@/lib/list-query";
+import { getListView } from "@/lib/list-view";
+import { listBills } from "@/lib/purchases/bill-list";
+import { getStockableFormData, listVendorNames } from "@/lib/purchases/form-data";
 import { listWaitingPurchases } from "@/lib/purchases/pending-to-groups";
-import { getSupplierBalances } from "@/lib/ledger/supplier-balances";
+import { requireTenantSession } from "@/lib/session";
+import { StockableTabs } from "../stockable-tabs";
 
 // "Stockable purchase" reuses the same on-account (Accounts Payable) bill
 // mechanics previously labeled "Credit purchase" — purchaseType stays
@@ -23,54 +16,40 @@ import { getSupplierBalances } from "@/lib/ledger/supplier-balances";
 // items purchased this way post to Inventory (an asset) since they're being
 // stocked; with it off, the lines are typed and post to a purchase group
 // (the groups under Cost of Goods Sold).
-export default async function StockablePurchasePage() {
+export default async function StockablePurchasePage({ searchParams }: { searchParams: Promise<ListParams> }) {
   const denied = await guardView("purchases");
   if (denied) return denied;
+  const params = await searchParams;
   const session = await requireTenantSession();
+  const tab = params.view === "single" || params.view === "multi" || params.view === "import" ? params.view : "invoices";
 
-  const trackCogs = await getTrackInventory(session.tenantId);
-
-  const [vendorList, billList, activeItems, cashBankAccounts, vatRate, vendorBalances, groups, waiting] = await Promise.all([
-    db.select().from(vendors).where(eq(vendors.tenantId, session.tenantId)).orderBy(asc(vendors.name)),
-    db
-      .select()
-      .from(purchaseBills)
-      .where(and(eq(purchaseBills.tenantId, session.tenantId), eq(purchaseBills.purchaseType, "credit")))
-      .orderBy(desc(purchaseBills.billDate)),
-    db.select().from(items).where(and(eq(items.tenantId, session.tenantId), eq(items.isActive, true))).orderBy(asc(items.name)),
-    getCashBankAccounts(session.tenantId),
-    getCurrentTaxRate(session.tenantId, "vat"),
-    getSupplierBalances(session.tenantId),
-    trackCogs ? getPurchaseGroups(session.tenantId) : ensurePurchaseGroups(session.tenantId),
+  const [trackCogs, waiting, form, invoices] = await Promise.all([
+    getTrackInventory(session.tenantId),
     // Waiting for item details is work to do whatever year is picked, so this lists them all.
     listWaitingPurchases(session.tenantId),
+    tab === "single" || tab === "multi" ? getStockableFormData(session.tenantId) : null,
+    tab === "invoices" ? invoicesView(session, params) : null,
   ]);
-
-  // The list and its totals follow the fiscal year picked in the top bar.
-  const year = yearViewOf(await getActiveFiscalYear(session.tenantId));
-  const shown = splitByYear(billList, (b) => b.billDate, year);
-  const paymentModes = await paymentModesByBill(session.tenantId, shown.rows.map((b) => b.id));
 
   return (
     <div>
       <PageHeader title="Stockable purchase" description={trackCogs ? "Record inventory purchases and settlement details." : "Record purchases of goods and settlement details."} />
-
       <StockableTabs
-        vendors={vendorList}
-        bills={shown.rows}
-        yearNote={<FiscalYearNote key="year" code={year?.code ?? null} hidden={shown.hidden} one="purchase" many="purchases" />}
+        view={tab}
+        list={invoices && invoices.shown}
+        yearNote={invoices && <FiscalYearNote key="year" code={invoices.yearCode} hidden={invoices.shown.list.hidden} one="purchase" many="purchases" />}
+        form={form}
         waiting={waiting}
-        paymentModes={paymentModes}
-        // Only inventory-tracked items can be picked: a stock purchase receives stock, so an untracked item has nothing here to receive.
-        items={activeItems.filter((i) => i.inventoryTracking)}
         trackCogs={trackCogs}
-        suggestions={activeItems}
-        groups={groups}
-        lastGroups={lastGroupBySupplier(billList)}
-        cashBankAccounts={cashBankAccounts}
-        vendorBalances={vendorBalances}
-        vatRate={vatRate}
       />
     </div>
   );
+}
+
+async function invoicesView(session: Awaited<ReturnType<typeof requireTenantSession>>, params: ListParams) {
+  // The list and its totals follow the fiscal year picked in the top bar.
+  const { view, yearCode, savedSize } = await getListView(session);
+  const query = parseListQuery(BILL_LIST, params, savedSize);
+  const [list, vendors] = await Promise.all([listBills(session.tenantId, "credit", query, view), listVendorNames(session.tenantId)]);
+  return { yearCode, shown: { list, query: { ...query, month: list.month, page: list.page }, vendors, allYears: yearCode === null } };
 }

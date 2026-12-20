@@ -1,0 +1,2 @@
+CREATE INDEX "purchase_bills_tenant_date" ON "purchase_bills" USING btree ("tenant_id","bill_date");--> statement-breakpoint
+CREATE INDEX "expenses_tenant_date" ON "expenses" USING btree ("tenant_id","expense_date");
