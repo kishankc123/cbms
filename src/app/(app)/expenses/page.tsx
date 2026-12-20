@@ -28,7 +28,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
 
   return (
     <ExpensesWorkspace
-      canImport={can(session, "expenses", "create")}
+      canImport={can(session, "expense_import", "create")}
       canCreate={can(session, "expenses", "create")}
       list={list}
       query={{ ...query, month: list.month, page: list.page }}

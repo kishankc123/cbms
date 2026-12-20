@@ -16,6 +16,7 @@ import { FilterBar, SearchInput } from "@/components/ui/filters";
 import { StatStrip } from "@/components/ui/stat-strip";
 import { StatusPill } from "@/components/ui/status-pill";
 import { EmptyState } from "@/components/ui/empty-state";
+import { useCan } from "@/components/access";
 
 type Supplier = {
   id: string;
@@ -61,6 +62,7 @@ function computePeriod(s: Supplier, filter: DateFilter) {
 }
 
 export function SuppliersTable({ suppliers }: { suppliers: Supplier[] }) {
+  const can = useCan();
   const [search, setSearch] = useState("");
   const [balanceFilter, setBalanceFilter] = useState<"" | "owed" | "settled">("");
   const [typeFilter, setTypeFilter] = useState("");
@@ -119,7 +121,7 @@ export function SuppliersTable({ suppliers }: { suppliers: Supplier[] }) {
         title="Suppliers"
         description="Who you owe, and what you have bought and paid."
         primary={
-          <SupplierFormModal
+          can("suppliers", "create") && <SupplierFormModal
             title="Add supplier"
             action={createSupplier}
             trigger={(open) => (

@@ -10,7 +10,7 @@ import { ReconcileStart } from "./reconcile-start";
 
 // Reconcile statements: upload a supplier's own statement and check it against what your books say you owe them.
 export default async function ReconcilePage({ searchParams }: { searchParams: Promise<{ supplier?: string }> }) {
-  const denied = await guardView("purchases");
+  const denied = await guardView("supplier_reconcile");
   if (denied) return denied;
   const { supplier } = await searchParams;
   const session = await requireTenantSession();
@@ -26,7 +26,7 @@ export default async function ReconcilePage({ searchParams }: { searchParams: Pr
         suppliers={suppliers}
         initialSupplierId={suppliers.some((s) => s.id === supplier) ? supplier! : ""}
         today={todayIso()}
-        canCreate={can(session, "purchases", "create")}
+        canCreate={can(session, "supplier_reconcile", "create")}
         past={past.map((r) => ({ id: r.id, vendorName: r.vendorName, from: r.fromDate, to: r.toDate, fileName: r.fileName, status: r.status, lines: r.lines, matched: r.matched }))}
       />
     </div>

@@ -1,4 +1,5 @@
-import { requireTenantSession, can } from "@/lib/session";
+import { guardView } from "@/components/page-guard";
+import { requireTenantSession } from "@/lib/session";
 import { getInventoryValuation } from "@/lib/inventory/valuation";
 import { StatusPill } from "@/components/ui/status-pill";
 import { BackButton } from "@/components/ui/back-button";
@@ -8,8 +9,9 @@ const fmt = (n: number) => n.toFixed(2);
 const fmtQty = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(3));
 
 export default async function StockSummaryPage() {
+  const denied = await guardView("report:stock-summary");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "inventory", "view")) throw new Error("Not permitted");
   const { items, stockValue, ledger, difference } = await getInventoryValuation(session.tenantId);
   const active = items.filter((i) => i.isActive);
 

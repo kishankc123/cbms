@@ -1,9 +1,10 @@
+import { guardView } from "@/components/page-guard";
 import { and, asc, eq } from "drizzle-orm";
 import { clampToBooksStart, getBooksStart } from "@/lib/ledger/books-start";
 import { BooksStartNote } from "../books-start-note";
 import { db } from "@/db";
 import { accounts } from "@/db/schema";
-import { requireTenantSession, can } from "@/lib/session";
+import { requireTenantSession } from "@/lib/session";
 import { generalLedger } from "@/lib/ledger/reports";
 import { todayIso, validateADDate } from "@/lib/calendar";
 import { ledgerRange } from "@/lib/ledger/ledger-range";
@@ -16,8 +17,9 @@ import { PageHeader } from "@/components/ui/page-header";
 const asIso = (v: string | string[] | undefined) => (typeof v === "string" && validateADDate(v) ? v : null);
 
 export default async function LedgerPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const denied = await guardView("report:ledger");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "chart_of_accounts", "view")) throw new Error("Not permitted");
   const sp = await searchParams;
   const [fiscal, activeFiscalYear] = await Promise.all([getFiscalRange(session.tenantId), getActiveFiscalYear(session.tenantId)]);
   const year = "allTime" in activeFiscalYear ? null : { from: activeFiscalYear.startDate, to: activeFiscalYear.endDate };

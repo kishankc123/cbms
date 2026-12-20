@@ -31,7 +31,7 @@ function parseBusinessType(formData: FormData): string | null {
 
 export async function createSupplier(formData: FormData): Promise<{ id: string; name: string }> {
   const session = await requireTenantSession();
-  if (!can(session, "purchases", "create")) throw new Error("Not permitted");
+  if (!can(session, "suppliers", "create")) throw new Error("Not permitted");
 
   const name = String(formData.get("name") ?? "").trim();
   if (!name) throw new Error("Supplier name is required");
@@ -72,7 +72,7 @@ export async function createSupplier(formData: FormData): Promise<{ id: string; 
 
 export async function updateSupplier(formData: FormData) {
   const session = await requireTenantSession();
-  if (!can(session, "purchases", "edit")) throw new Error("Not permitted");
+  if (!can(session, "suppliers", "edit")) throw new Error("Not permitted");
 
   const id = String(formData.get("supplierId") ?? "");
   const name = String(formData.get("name") ?? "").trim();
@@ -114,7 +114,7 @@ export async function updateSupplier(formData: FormData) {
 
 export async function deleteSupplier(formData: FormData) {
   const session = await requireTenantSession();
-  if (!can(session, "purchases", "delete")) throw new Error("Not permitted");
+  if (!can(session, "suppliers", "delete")) throw new Error("Not permitted");
 
   const id = String(formData.get("supplierId") ?? "");
 
@@ -148,7 +148,7 @@ export type LedgerRow = { date: string; details: string; debit: number; credit: 
 
 export async function getSupplierHistory(supplierId: string, from?: string, to?: string) {
   const session = await requireTenantSession();
-  if (!can(session, "purchases", "view")) throw new Error("Not permitted");
+  if (!can(session, "suppliers", "view")) throw new Error("Not permitted");
 
   const [supplier] = await db
     .select()

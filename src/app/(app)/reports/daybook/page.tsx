@@ -16,7 +16,7 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 // The Daybook: one day of the business on one page. Everything comes from the ledger, so it always agrees with the other reports. It sits with the
 // cash reports, so it needs the same permission as the Cash Book.
 export default async function DaybookPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const denied = await guardView("bank_reconciliation");
+  const denied = await guardView("report:daybook");
   if (denied) return denied;
   const session = await requireTenantSession();
   const sp = await searchParams;

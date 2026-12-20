@@ -1,18 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { PERMISSION_CATALOG, accessSummary, defaultPermissionsFor, fullAccessPermissions, hasPermission, normalizePermissions, type Permissions } from "./permissions";
+import { PERMISSION_CATALOG, allowsSomething, emptyPermissions, isKnownAction, permissionSections, sectionAccess, withTicks, accessSummary, defaultPermissionsFor, fullAccessPermissions, hasPermission, normalizePermissions, type Permissions } from "./permissions";
 
 const can = (s: { role: string; permissions: Permissions }, module: string, action: "view" | "create" | "edit" | "void" | "delete") => hasPermission(s.role, s.permissions, module, action);
 const session = (role: string, permissions: Permissions) => ({ role, permissions });
 
 describe("permission catalog", () => {
-  it("lists every module once, each with View", () => {
+  it("lists every screen once, each with View (the import is reached from a list, and brings that list's View)", () => {
     const keys = PERMISSION_CATALOG.map((m) => m.key);
     expect(new Set(keys).size).toBe(keys.length);
-    for (const m of PERMISSION_CATALOG) expect(m.actions).toContain("view");
+    for (const m of PERMISSION_CATALOG) if (!m.opensFrom) expect(m.actions).toContain("view");
   });
 
   it("covers the modules the app checks", () => {
-    expect(PERMISSION_CATALOG.map((m) => m.key).sort()).toEqual(["assets", "audit", "bank_reconciliation", "chart_of_accounts", "compliance", "expenses", "inventory", "payments", "payroll", "projects", "purchases", "sales", "settings"]);
+    expect(permissionSections().map((s) => s.key)).toEqual(["dashboard", "sales", "purchases", "suppliers", "expenses", "payments", "projects", "inventory", "assets", "payroll", "bank_reconciliation", "chart_of_accounts", "compliance", "audit", "reports", "settings"]);
+    const screens = (key: string) => permissionSections().find((s) => s.key === key)!.screens.map((m) => m.key);
+    expect(screens("suppliers")).toEqual(["suppliers", "supplier_reconcile"]);
+    expect(screens("expenses")).toEqual(["expenses", "recurring_expenses", "expense_import"]);
   });
 });
 
@@ -46,11 +49,11 @@ describe("standard roles", () => {
   });
 
   it("a summary counts the modules with any access", () => {
-    expect(accessSummary(defaultPermissionsFor("staff"))).toBe("7 of 13 modules");
-    expect(accessSummary(fullAccessPermissions())).toBe("13 of 13 modules");
+    expect(accessSummary(defaultPermissionsFor("staff"))).toBe("10 of 16 modules");
+    expect(accessSummary(fullAccessPermissions())).toBe("16 of 16 modules");
     // A module the organization has not switched on is left out of both numbers.
-    expect(accessSummary(defaultPermissionsFor("staff"), ["projects"])).toBe("6 of 12 modules");
-    expect(accessSummary(fullAccessPermissions(), ["projects"])).toBe("12 of 12 modules");
+    expect(accessSummary(defaultPermissionsFor("staff"), ["projects"])).toBe("9 of 15 modules");
+    expect(accessSummary(fullAccessPermissions(), ["projects"])).toBe("15 of 15 modules");
   });
 });
 
@@ -93,5 +96,89 @@ describe("special permissions (See salary amounts)", () => {
     expect(defaultPermissionsFor("staff").payroll.view_salary).toBe(false);
     expect(fullAccessPermissions().payroll.view_salary).toBe(true);
     expect(hasPermission("owner", {}, "payroll", "view_salary")).toBe(true);
+  });
+});
+
+describe("screens with their own tick", () => {
+  // What each screen was allowed by before it had a tick of its own.
+  const before: [screen: string, module: string, actions: ("view" | "create" | "edit" | "void" | "delete")[]][] = [
+    ["suppliers", "purchases", ["view", "create", "edit", "delete"]],
+    ["supplier_reconcile", "purchases", ["view", "create", "edit", "delete"]],
+    ["recurring_expenses", "expenses", ["view", "create", "edit", "void"]],
+    ["expense_import", "expenses", ["create"]],
+    ["report:daybook", "bank_reconciliation", ["view"]],
+    ["report:profit-and-loss", "chart_of_accounts", ["view"]],
+    ["report:sales-summary", "sales", ["view"]],
+    ["report:trade-payables", "purchases", ["view"]],
+    ["report:stock-summary", "inventory", ["view"]],
+  ];
+
+  it("a role saved before the split can do exactly what it could, as it is stored and once opened in the role screen", () => {
+    for (const [screen, module, actions] of before) {
+      for (const ticked of [[], ["view"], ["view", "create"], ["view", "create", "edit", "void", "delete"]]) {
+        const old: Permissions = { [module]: Object.fromEntries(ticked.map((a) => [a, true])) };
+        for (const a of actions) {
+          const could = ticked.includes(a);
+          expect(hasPermission("staff", old, screen, a), `${screen} ${a} with ${ticked}`).toBe(could);
+          expect(hasPermission("staff", normalizePermissions(old), screen, a), `${screen} ${a} with ${ticked}, opened`).toBe(could);
+        }
+      }
+    }
+    // Everyone had the Dashboard.
+    expect(hasPermission("staff", {}, "dashboard", "view")).toBe(true);
+    expect(normalizePermissions({}).dashboard.view).toBe(true);
+  });
+
+  it("once ticked on its own, a screen no longer follows the module", () => {
+    const p = normalizePermissions({ expenses: { view: true, create: true }, recurring_expenses: {}, purchases: {}, suppliers: { view: true }, supplier_reconcile: {}, "report:sales-summary": { view: true } });
+    expect(hasPermission("staff", p, "expenses", "create")).toBe(true);
+    expect(hasPermission("staff", p, "recurring_expenses", "view")).toBe(false);
+    expect(hasPermission("staff", p, "suppliers", "view")).toBe(true);
+    expect(hasPermission("staff", p, "supplier_reconcile", "view")).toBe(false);
+    expect(hasPermission("staff", p, "purchases", "view")).toBe(false);
+    expect(hasPermission("staff", p, "report:sales-summary", "view")).toBe(true);
+    expect(hasPermission("staff", p, "report:sales-by-item", "view")).toBe(false);
+    expect(hasPermission("staff", p, "sales", "view")).toBe(false);
+  });
+
+  it("salary reports need See salary amounts as well", () => {
+    const report = "report:payroll-summary";
+    expect(hasPermission("staff", { payroll: { view: true } }, report, "view")).toBe(true); // an old role: salaries followed View
+    expect(hasPermission("staff", { payroll: { view: true, view_salary: false } }, report, "view")).toBe(false);
+    expect(hasPermission("staff", normalizePermissions({ payroll: {}, [report]: { view: true } }), report, "view")).toBe(false);
+    expect(hasPermission("staff", normalizePermissions({ payroll: { view_salary: true }, [report]: { view: true } }), report, "view")).toBe(true);
+  });
+
+  it("an action a screen doesn't have is never allowed, whatever the module it follows has", () => {
+    expect(hasPermission("staff", { expenses: { view: true, void: true } }, "expense_import", "void")).toBe(false);
+    expect(isKnownAction("report:ledger", "edit")).toBe(false);
+  });
+});
+
+describe("the role screen's ticks", () => {
+  it("bring View with an action, and the list with its import", () => {
+    const p = withTicks(emptyPermissions(), [{ module: "expense_import", action: "create" }], true);
+    expect(p.expense_import.create).toBe(true);
+    expect(p.expenses.view).toBe(true);
+    expect(withTicks(emptyPermissions(), [{ module: "suppliers", action: "edit" }], true).suppliers.view).toBe(true);
+  });
+
+  it("taking View away clears the rest of that screen and what is opened from it, and nothing else", () => {
+    const p = withTicks(fullAccessPermissions(), [{ module: "expenses", action: "view" }], false);
+    expect(Object.values(p.expenses).some(Boolean)).toBe(false);
+    expect(p.expense_import.create).toBe(false);
+    expect(p.recurring_expenses).toEqual({ view: true, create: true, edit: true, void: true });
+  });
+
+  it("say how much of a module is allowed", () => {
+    const expenses = permissionSections().find((s) => s.key === "expenses")!;
+    expect(sectionAccess(expenses, emptyPermissions()).label).toBe("No access");
+    expect(sectionAccess(expenses, fullAccessPermissions()).label).toBe("Full access");
+    expect(sectionAccess(expenses, withTicks(emptyPermissions(), [{ module: "expenses", action: "create" }], true)).label).toBe("Limited: 2 of 9");
+  });
+
+  it("the Dashboard on its own is not a role", () => {
+    expect(allowsSomething(normalizePermissions({}))).toBe(false);
+    expect(allowsSomething(normalizePermissions({ audit: { view: true } }))).toBe(true);
   });
 });

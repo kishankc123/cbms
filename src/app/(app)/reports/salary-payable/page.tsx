@@ -1,4 +1,5 @@
-import { requireTenantSession, can } from "@/lib/session";
+import { guardView } from "@/components/page-guard";
+import { requireTenantSession } from "@/lib/session";
 import { salaryPayable } from "@/lib/payroll/salary-payable";
 import { validateADDate } from "@/lib/calendar";
 import { getFiscalRange, getReportDefaultAsOf } from "@/lib/fiscal";
@@ -11,8 +12,9 @@ import { PageHeader } from "@/components/ui/page-header";
 const asIso = (v: string | string[] | undefined) => (typeof v === "string" && validateADDate(v) ? v : null);
 
 export default async function SalaryPayablePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const denied = await guardView("report:salary-payable");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "payroll", "view") || !can(session, "payroll", "view_salary")) throw new Error("Not permitted");
   const sp = await searchParams;
   const fiscal = await getFiscalRange(session.tenantId);
   const to = asIso(sp.to) ?? (await getReportDefaultAsOf(session.tenantId));

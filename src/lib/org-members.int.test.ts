@@ -52,7 +52,7 @@ describe("adding an existing account", () => {
   it("gives access at once with the chosen role and status, records who added them, and leaves a notice", async () => {
     const accountant = await role("accountant");
     const r = await addExistingAccount(org.tenantId, adder, { email: verifiedEmail, role: accountant, status: "active" });
-    expect(r).toEqual({ ok: true, name: "Verified Vera" });
+    expect(r).toEqual({ ok: true, name: "Verified Vera", emailFailed: false });
     const [m] = await db.select().from(memberships).where(and(eq(memberships.tenantId, org.tenantId), eq(memberships.userId, verifiedId)));
     expect(m).toMatchObject({ role: "accountant", roleId: accountant.id, status: "active", addedBy: org.userId, noticeDismissedAt: null });
     expect(m.memberNumber).not.toBeNull();

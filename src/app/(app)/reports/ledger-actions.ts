@@ -4,6 +4,7 @@ import { and, eq, like, or } from "drizzle-orm";
 import { db } from "@/db";
 import { accounts } from "@/db/schema";
 import { requireTenantSession, can } from "@/lib/session";
+import { reportKey } from "@/lib/permissions";
 import { validateADDate } from "@/lib/calendar";
 import { clampToBooksStart, getBooksStart } from "@/lib/ledger/books-start";
 import { LEDGER_PAGE } from "@/lib/ledger/ledger-page-size";
@@ -14,7 +15,8 @@ export type LedgerQuery = { book: "ledger" | "bank" | "cash"; accountId: string 
 /** More lines of the Ledger, Bank Book or Cash Book: the next page, or every line of the period (for an export). Each needs the permission of its own report. */
 export async function getLedgerLines(query: LedgerQuery, opts: { showReversed: boolean; offset: number; all?: boolean }) {
   const session = await requireTenantSession();
-  if (!can(session, query.book === "ledger" ? "chart_of_accounts" : "bank_reconciliation", "view")) throw new Error("Not permitted");
+  const needs = { ledger: "ledger", bank: "bank-book", cash: "cash-book" }[query.book];
+  if (!needs || !can(session, reportKey(needs), "view")) throw new Error("Not permitted");
   if (!validateADDate(query.from) || !validateADDate(query.to)) throw new Error("Choose valid dates");
   const { from } = clampToBooksStart({ from: query.from, to: query.to }, (await getBooksStart(session.tenantId)).date);
   const start = new Date(from + "T00:00:00Z");

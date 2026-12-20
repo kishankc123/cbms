@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { AccessLink } from "@/components/access";
 import { guardView } from "@/components/page-guard";
 import { requireTenantSession, requireUserSession } from "@/lib/session";
 import { todayIso } from "@/lib/calendar";
@@ -13,7 +13,7 @@ import { money } from "../cash-sections";
 const days = (n: number | null) => (n === null ? "Not measurable" : `${n.toLocaleString(undefined, { maximumFractionDigits: 1 })} days`);
 
 export default async function CashCycleTab() {
-  const denied = await guardView("chart_of_accounts");
+  const denied = (await guardView("dashboard")) ?? (await guardView("chart_of_accounts"));
   if (denied) return denied;
   const session = await requireTenantSession();
   const user = await requireUserSession();
@@ -94,9 +94,9 @@ export default async function CashCycleTab() {
               {d.slowPayers.map((s) => (
                 <li key={s.customerId} className="flex items-center justify-between gap-3 py-2">
                   <div className="min-w-0">
-                    <Link href={`/reports/customer-statement?customer=${s.customerId}`} className="truncate text-[13px] text-ink hover:underline">
+                    <AccessLink href={`/reports/customer-statement?customer=${s.customerId}`} className="truncate text-[13px] text-ink hover:underline">
                       {s.name}
-                    </Link>
+                    </AccessLink>
                     <p className="text-xs text-ink-2">Across {s.invoices} settled invoices</p>
                   </div>
                   <span className="tnum shrink-0 text-[13px] font-medium text-ink">{s.daysLate} days late on average</span>

@@ -1,7 +1,8 @@
+import { guardView } from "@/components/page-guard";
 import Link from "next/link";
 import { clampToBooksStart, getBooksStart } from "@/lib/ledger/books-start";
 import { BooksStartNote } from "../books-start-note";
-import { requireTenantSession, can } from "@/lib/session";
+import { requireTenantSession } from "@/lib/session";
 import { cashBankMovement } from "@/lib/ledger/reports";
 import { validateADDate } from "@/lib/calendar";
 import { getFiscalRange, getActiveFiscalYear, fiscalYearDefaultRange } from "@/lib/fiscal";
@@ -39,8 +40,9 @@ const SOURCE_TYPE_LABEL: Record<string, string> = {
 const fmt = (n: number) => n.toFixed(2);
 
 export default async function CashBankMovementPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const denied = await guardView("report:cash-bank-movement");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "bank_reconciliation", "view")) throw new Error("Not permitted");
   const sp = await searchParams;
   const [fiscal, activeFiscalYear] = await Promise.all([getFiscalRange(session.tenantId), getActiveFiscalYear(session.tenantId)]);
   const dflt = fiscalYearDefaultRange(activeFiscalYear, session.calendar);

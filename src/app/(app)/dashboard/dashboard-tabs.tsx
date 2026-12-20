@@ -16,7 +16,7 @@ const TABS = [
 const COMPLIANCE_TAB = { href: "/dashboard/compliance", label: "Compliance" } as const;
 
 /** `compliance` is null for someone who may not see compliance (no tab), else the number of overdue items (shown on the tab when above zero). */
-export function DashboardTabs({ compliance = null }: { compliance?: { overdue: number } | null }) {
+export function DashboardTabs({ compliance = null, only }: { compliance?: { overdue: number } | null; /** Compliance is also opened from its own menu, by people without the Dashboard: they get just that tab. */ only?: "compliance" }) {
   const pathname = usePathname();
   const params = useSearchParams();
   const period = new URLSearchParams();
@@ -28,7 +28,7 @@ export function DashboardTabs({ compliance = null }: { compliance?: { overdue: n
 
   return (
     <nav className="flex min-w-0 gap-1 overflow-x-auto">
-      {[...TABS, ...(compliance ? [COMPLIANCE_TAB] : [])].map((t) => {
+      {[...(only ? [] : TABS), ...(compliance ? [COMPLIANCE_TAB] : [])].map((t) => {
         const active = pathname === t.href;
         return (
           <Link

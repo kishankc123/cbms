@@ -11,7 +11,7 @@ import { RangeView } from "./range-view";
 
 // The Daybook over several days: a row for every day and the period added up. Same permission and same figures as the one-day Daybook.
 export default async function DaybookRangePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const denied = await guardView("bank_reconciliation");
+  const denied = await guardView("report:daybook");
   if (denied) return denied;
   const session = await requireTenantSession();
   const sp = await searchParams;

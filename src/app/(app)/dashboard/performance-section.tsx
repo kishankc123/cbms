@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { AccessLink } from "@/components/access";
 import type { Change, Performance, Projection, Totals } from "@/lib/dashboard/performance";
 import { LazyPerformanceChart } from "./performance-chart-lazy";
 import { money } from "./cash-sections";
@@ -44,9 +44,9 @@ function Card({ title, value, href, tone, children }: { title: string; value: nu
     <section className="space-y-2 rounded-lg border border-line bg-surface p-4">
       <h2 className="text-xs font-medium uppercase tracking-wide text-ink-2">{title}</h2>
       <p className={`text-2xl font-semibold leading-8 tnum ${tone === "danger" ? "text-[var(--danger-text)]" : "text-ink"}`}>
-        <Link href={href} className="hover:underline">
+        <AccessLink href={href} className="hover:underline">
           {money(value)}
-        </Link>
+        </AccessLink>
       </p>
       <div className="space-y-1.5 border-t border-line pt-2">{children}</div>
     </section>

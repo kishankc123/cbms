@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { PERMISSION_CATALOG, isKnownAction, reportKey, type PermissionAction } from "./permissions";
+import { REPORT_CATALOG } from "@/app/(app)/reports/report-catalog";
 
 // Fails when a page or a server action is added without a permission check. This is what stops the next screen
 // from being open to every signed-in member by accident.
@@ -111,5 +113,27 @@ describe("every server action checks who may call it", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("every check names a permission that exists", () => {
+  // A misspelt name would quietly refuse everyone but the Owner, and a screen without a tick could never be given to anybody.
+  it("in can() and guardView()", () => {
+    const unknown: string[] = [];
+    for (const file of walk(SRC, (n) => /\.tsx?$/.test(n) && !/\.test\./.test(n))) {
+      const s = read(file);
+      for (const m of s.matchAll(/\bcan\((?:session, )?"([^"]+)", "([a-z_]+)"\)/g)) if (!isKnownAction(m[1], m[2] as PermissionAction)) unknown.push(`${rel(file)}: ${m[1]} ${m[2]}`);
+      for (const m of s.matchAll(/guardView\(("[^)]*)\)/g)) for (const k of m[1].matchAll(/"([^"]+)"/g)) if (!isKnownAction(k[1], "view")) unknown.push(`${rel(file)}: ${k[1]}`);
+    }
+    expect(unknown).toEqual([]);
+  });
+
+  it("each report has its own tick, checks it, and is listed on the Reports page", () => {
+    const pages = walk(path.join(SRC, "app/(app)/reports"), (n) => n === "page.tsx").map(rel);
+    const slugs = [...new Set(pages.map((p) => p.split("/")[3]).filter((s) => s !== "page.tsx"))].sort();
+    expect(PERMISSION_CATALOG.filter((m) => m.section === "reports").map((m) => m.key).sort()).toEqual(slugs.map(reportKey).sort());
+    for (const p of pages) if (p.split("/")[3] !== "page.tsx") expect(read(path.join(SRC, p)), p).toContain(`guardView("${reportKey(p.split("/")[3])}")`);
+    const listed = new Set(REPORT_CATALOG.flatMap((g) => g.reports.map((r) => r.href)));
+    expect(slugs.filter((s) => !listed.has(`/reports/${s}`))).toEqual([]);
   });
 });

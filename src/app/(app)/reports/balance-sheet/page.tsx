@@ -1,4 +1,5 @@
-import { requireTenantSession, can } from "@/lib/session";
+import { guardView } from "@/components/page-guard";
+import { requireTenantSession } from "@/lib/session";
 import { comparativeBalanceSheet } from "@/lib/ledger/balance-compare";
 import { asCompare, asKind, comparisonOf, periodOf, periodOptions, reportTitle, KIND_LABEL, periodLabel } from "@/lib/ledger/pnl-compare-rules";
 import { loadReportHeader } from "@/lib/report-header";
@@ -16,8 +17,9 @@ import { BalanceTable } from "./balance-table";
 const asIso = (v: string | string[] | undefined) => (typeof v === "string" && validateADDate(v) ? v : null);
 
 export default async function BalanceSheetPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const denied = await guardView("report:balance-sheet");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "chart_of_accounts", "view")) throw new Error("Not permitted");
   const sp = await searchParams;
   const comparative = sp.view === "comparative";
   const header = await loadReportHeader(session.tenantId);

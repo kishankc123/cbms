@@ -1,7 +1,8 @@
+import { guardView } from "@/components/page-guard";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { customers, tenants } from "@/db/schema";
-import { requireTenantSession, can } from "@/lib/session";
+import { requireTenantSession } from "@/lib/session";
 import { presetRange, todayIso, validateADDate } from "@/lib/calendar";
 import { getFiscalRange } from "@/lib/fiscal";
 import { salesByMode } from "@/lib/ledger/sales-by-mode";
@@ -13,8 +14,9 @@ const asIso = (v: string | string[] | undefined) => (typeof v === "string" && va
 const isId = (v: string | string[] | undefined): v is string => typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v);
 
 export default async function SalesByModePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const denied = await guardView("report:sales-by-mode");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "sales", "view")) throw new Error("Not permitted");
   const sp = await searchParams;
   const today = todayIso();
   const fiscal = await getFiscalRange(session.tenantId);

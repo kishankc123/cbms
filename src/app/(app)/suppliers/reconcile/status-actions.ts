@@ -9,7 +9,7 @@ import { reconciledWarning, statementRows } from "@/lib/suppliers/reconcile-stat
 /** The supplier's uploaded statement, each row with what it was set against in the books. */
 export async function getStatementRowsAction(input: { reconId: string }) {
   const session = await requireTenantSession();
-  if (!can(session, "purchases", "view")) throw new Error("Not permitted");
+  if (!can(session, "supplier_reconcile", "view")) throw new Error("Not permitted");
   return statementRows(session.tenantId, input.reconId);
 }
 

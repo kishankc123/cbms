@@ -23,7 +23,8 @@ export function QuickSelect({
   value: string;
   options: Option[];
   onChange: (id: string) => void;
-  onAddNew: () => void;
+  /** Left out for someone who may not add one: the list then has no "+ Add new". */
+  onAddNew?: () => void;
   placeholder: string;
   addLabel?: string;
   /** Classes for the closed field, so it matches the selects around it. */
@@ -161,7 +162,7 @@ export function QuickSelect({
               ))}
               {filtered.length === 0 && <p className="px-3 py-2 text-xs text-gray-400">No matches</p>}
             </div>
-            <button
+            {onAddNew && <button
               type="button"
               onClick={() => {
                 close();
@@ -170,7 +171,7 @@ export function QuickSelect({
               className="block w-full border-t border-gray-100 bg-gray-50/60 px-3 py-2 text-left text-sm font-medium text-[var(--accent-text)] hover:bg-gray-100"
             >
               {addLabel}
-            </button>
+            </button>}
           </div>,
           document.body
         )}

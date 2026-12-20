@@ -18,7 +18,7 @@ import { voidExpense } from "../actions";
 
 export async function getExpenseImportSetup() {
   const session = await requireTenantSession();
-  if (!can(session, "expenses", "create")) throw new Error("Not permitted");
+  if (!can(session, "expense_import", "create")) throw new Error("Not permitted");
   const [groups, history, categories, supplierList, claimable, vatRate] = await Promise.all([
     getCashBankAccounts(session.tenantId),
     listExpenseImports(session.tenantId),
@@ -41,14 +41,14 @@ export type ExpenseImportSetup = Awaited<ReturnType<typeof getExpenseImportSetup
 
 export async function reviewExpenses(input: { fileName: string; base64: string; settings: ExpenseImportSettings; overrides?: ExpenseOverrides }): Promise<ExpenseReviewResult> {
   const session = await requireTenantSession();
-  if (!can(session, "expenses", "create")) throw new Error("Not permitted");
+  if (!can(session, "expense_import", "create")) throw new Error("Not permitted");
   return reviewExpenseFile(session.tenantId, input);
 }
 
 /** Everything an import would do, with nothing created or posted. */
 export async function checkExpenses(input: ExpenseRunInput): Promise<ExpenseCheckResult> {
   const session = await requireTenantSession();
-  if (!can(session, "expenses", "create")) throw new Error("Not permitted");
+  if (!can(session, "expense_import", "create")) throw new Error("Not permitted");
   return checkExpenseImport(session.tenantId, input);
 }
 
@@ -57,7 +57,7 @@ const asMessage = (e: unknown): string | null => (e instanceof Error && Object.g
 
 export async function prepareExpenses(input: ExpenseRunInput): Promise<PreparedImport> {
   const session = await requireTenantSession();
-  if (!can(session, "expenses", "create")) return { ok: false, error: "You don't have permission to import expenses." };
+  if (!can(session, "expense_import", "create")) return { ok: false, error: "You don't have permission to import expenses." };
   try {
     return await prepareExpenseImport({ tenantId: session.tenantId, userId: session.userId }, input);
   } catch (e) {
@@ -69,7 +69,7 @@ export async function prepareExpenses(input: ExpenseRunInput): Promise<PreparedI
 
 export async function importExpensesChunk(input: ExpenseRunInput & { importId: string; rowNumbers: number[] }): Promise<ChunkResult> {
   const session = await requireTenantSession();
-  if (!can(session, "expenses", "create")) return { ok: false, error: "You don't have permission to import expenses." };
+  if (!can(session, "expense_import", "create")) return { ok: false, error: "You don't have permission to import expenses." };
   try {
     return await importExpenseChunk({ tenantId: session.tenantId, userId: session.userId }, input);
   } catch (e) {
@@ -81,7 +81,7 @@ export async function importExpensesChunk(input: ExpenseRunInput & { importId: s
 
 export async function finishExpenses(input: { importId: string; stopped: boolean }): Promise<FinishedImport | null> {
   const session = await requireTenantSession();
-  if (!can(session, "expenses", "create")) throw new Error("Not permitted");
+  if (!can(session, "expense_import", "create")) throw new Error("Not permitted");
   const done = await finishExpenseImport({ tenantId: session.tenantId, userId: session.userId }, input);
   for (const p of ["/expenses", "/suppliers", "/dashboard", "/journal", "/payments"]) revalidatePath(p);
   return done;
@@ -113,6 +113,6 @@ export async function undoExpenseImport(importId: string): Promise<{ ok: true; v
 
 export async function downloadExpenseTemplate(): Promise<{ fileName: string; base64: string }> {
   const session = await requireTenantSession();
-  if (!can(session, "expenses", "create")) throw new Error("Not permitted");
+  if (!can(session, "expense_import", "create")) throw new Error("Not permitted");
   return { fileName: "expense-import-template.xlsx", base64: await buildExpenseTemplate(session.tenantId) };
 }

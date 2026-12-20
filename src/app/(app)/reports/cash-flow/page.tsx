@@ -1,4 +1,5 @@
-import { requireTenantSession, can } from "@/lib/session";
+import { guardView } from "@/components/page-guard";
+import { requireTenantSession } from "@/lib/session";
 import { clampToBooksStart, getBooksStart } from "@/lib/ledger/books-start";
 import { BooksStartNote } from "../books-start-note";
 import { comparativeCashFlow } from "@/lib/ledger/cashflow-compare";
@@ -18,8 +19,9 @@ import { CashFlowTable } from "./cash-flow-table";
 const asIso = (v: string | string[] | undefined) => (typeof v === "string" && validateADDate(v) ? v : null);
 
 export default async function CashFlowPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const denied = await guardView("report:cash-flow");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "chart_of_accounts", "view")) throw new Error("Not permitted");
   const sp = await searchParams;
   const [header, booksStart] = await Promise.all([loadReportHeader(session.tenantId), getBooksStart(session.tenantId)]);
   // The books begin on the books start date: a report cannot start before it, and the opening balances are then its opening line.

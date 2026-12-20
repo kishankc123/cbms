@@ -1,3 +1,4 @@
+import { guardView } from "@/components/page-guard";
 import { requireTenantSession, can } from "@/lib/session";
 import { comparativeProfitAndLoss } from "@/lib/ledger/pnl-compare";
 import { asCompare, asKind, comparisonOf, periodLabel, periodOf, periodOptions, reportTitle, KIND_LABEL } from "@/lib/ledger/pnl-compare-rules";
@@ -19,8 +20,9 @@ import { pnlByProject } from "@/lib/projects/pnl-by-project";
 const asIso = (v: string | string[] | undefined) => (typeof v === "string" && validateADDate(v) ? v : null);
 
 export default async function ProfitAndLossPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const denied = await guardView("report:profit-and-loss");
+  if (denied) return denied;
   const session = await requireTenantSession();
-  if (!can(session, "chart_of_accounts", "view")) throw new Error("Not permitted");
   const sp = await searchParams;
   const comparative = sp.view === "comparative";
   const header = await loadReportHeader(session.tenantId);

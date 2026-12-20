@@ -13,7 +13,7 @@ import { buildStatement, partyBuckets } from "@/lib/ledger/party-statement";
 import { ProfileTabs } from "./profile-tabs";
 
 export default async function SupplierProfilePage({ params }: { params: Promise<{ supplierId: string }> }) {
-  const denied = await guardView("purchases");
+  const denied = await guardView("suppliers");
   if (denied) return denied;
   const { supplierId } = await params;
   const session = await requireTenantSession();
@@ -35,7 +35,8 @@ export default async function SupplierProfilePage({ params }: { params: Promise<
   const paid = b.payments.reduce((s, p) => s + p.amount, 0);
   const other = b.others.reduce((s, o) => s + o.amount, 0);
   const outstanding = buildStatement(lines, "credit").closingBalance;
-  const recon = await supplierReconStatus(session.tenantId, supplier.id, todayIso());
+  // Someone who may not open the reconciliations is not shown their history here either.
+  const recon = can(session, "supplier_reconcile", "view") ? await supplierReconStatus(session.tenantId, supplier.id, todayIso()) : null;
 
   return (
     <div className="space-y-6">
@@ -47,9 +48,11 @@ export default async function SupplierProfilePage({ params }: { params: Promise<
             <p className="text-sm text-gray-500">Supplier</p>
           </div>
         </div>
-        <Link href={`/suppliers/reconcile?supplier=${supplier.id}`} className="text-sm text-accent hover:underline">
-          Reconcile with their statement
-        </Link>
+        {can(session, "supplier_reconcile", "create") && (
+          <Link href={`/suppliers/reconcile?supplier=${supplier.id}`} className="text-sm text-accent hover:underline">
+            Reconcile with their statement
+          </Link>
+        )}
       </div>
 
       <ProfileTabs
@@ -68,7 +71,7 @@ export default async function SupplierProfilePage({ params }: { params: Promise<
         outstanding={outstanding}
         fiscalYearStartDate={tenant?.fiscalYearStartDate ?? null}
         recon={recon}
-        canReconcile={can(session, "purchases", "create")}
+        canReconcile={can(session, "supplier_reconcile", "create")}
       />
     </div>
   );

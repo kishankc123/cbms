@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { QuickSelect } from "./quick-select";
+import { useCan } from "@/components/access";
 import { CustomerFormModal } from "@/app/(app)/customers/customer-form-modal";
 import { SupplierFormModal } from "@/app/(app)/suppliers/supplier-form-modal";
 import { createCustomer } from "@/app/(app)/customers/actions";
@@ -34,10 +35,11 @@ export function CustomerSelect({ onAdded, ...rest }: Common & { onAdded: (c: Opt
 
 /** Supplier dropdown with "+ Add new" inside the list. */
 export function SupplierSelect({ onAdded, ...rest }: Common & { onAdded: (s: Option) => void }) {
+  const can = useCan();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <QuickSelect {...rest} placeholder="Select supplier" onAddNew={() => setOpen(true)} />
+      <QuickSelect {...rest} placeholder="Select supplier" onAddNew={can("suppliers", "create") ? () => setOpen(true) : undefined} />
       <SupplierFormModal
         open={open}
         onOpenChange={setOpen}

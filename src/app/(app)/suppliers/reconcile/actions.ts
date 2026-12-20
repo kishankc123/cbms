@@ -27,7 +27,7 @@ import {
 
 async function guard(action: "view" | "create" | "edit" | "delete") {
   const session = await requireTenantSession();
-  if (!can(session, "purchases", action)) throw new Error("Not permitted");
+  if (!can(session, "supplier_reconcile", action)) throw new Error("Not permitted");
   return session;
 }
 

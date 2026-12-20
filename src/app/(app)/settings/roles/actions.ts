@@ -3,8 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { requireTenantSession, type AppSession } from "@/lib/session";
 import { isOrgAdmin } from "@/lib/roles";
-import { PERMISSION_CATALOG, accessSummary, defaultPermissionsFor, fullAccessPermissions, normalizePermissions, type Permissions } from "@/lib/permissions";
+import { accessSummary, defaultPermissionsFor, emptyPermissions, fullAccessPermissions, normalizePermissions, type Permissions } from "@/lib/permissions";
 import { createRole, deleteRole, getRole, isFixedRole, listRoles, resetSystemRole, updateRole, type RoleInput } from "@/lib/role-store";
+import { getTrackInventory } from "@/lib/inventory/stock";
 import { projectsEnabled } from "@/lib/projects/tags";
 
 /** Modules the organization has not switched on are left out of the role screen. (Their saved permissions are kept as they are.) */
@@ -44,7 +45,10 @@ export async function getRoleEditor(roleId: string | null, copyFromId?: string |
   const source = role ?? (copyFromId ? all.find((r) => r.id === copyFromId) ?? null : null);
 
   return {
-    catalog: PERMISSION_CATALOG.filter((m) => !hidden.includes(m.key)),
+    /** Modules left out of the screen because the organization doesn't use them. */
+    hidden,
+    /** What decides which entries the menu has at all, for the preview of the person's menu. */
+    menu: { projectsOn: !hidden.includes("projects"), trackInventory: await getTrackInventory(session.tenantId) },
     role: role
       ? {
           id: role.id,
@@ -60,7 +64,7 @@ export async function getRoleEditor(roleId: string | null, copyFromId?: string |
     initial: {
       name: role ? role.name : source ? `${source.name} (copy)` : "",
       description: role ? role.description ?? "" : source?.description ?? "",
-      permissions: role && isFixedRole(role) ? fullAccessPermissions() : normalizePermissions(source?.permissions),
+      permissions: source ? (isFixedRole(source) ? fullAccessPermissions() : normalizePermissions(source.permissions)) : emptyPermissions(),
     },
     copyOptions: all.map((r) => ({ id: r.id, name: r.name, permissions: isFixedRole(r) ? fullAccessPermissions() : normalizePermissions(r.permissions) })),
     defaults: role?.systemKey && !isFixedRole(role) ? defaultPermissionsFor(role.systemKey as "accountant" | "staff") : null,
