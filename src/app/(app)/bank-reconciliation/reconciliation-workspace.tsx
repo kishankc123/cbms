@@ -1,31 +1,29 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  getReconciliationWorkspace,
-  getSuggestedMatchesForAccount,
+  getReconciliationPage,
   confirmMatch,
   confirmExactMatches,
   unmatch,
   markReconciled,
   previewReconciliation,
   reopenReconciliation,
-  listReconciliationHistory,
-  type MatchedEntry,
-  type StatementLineRow,
-  type UnmatchedLedgerRow,
 } from "./actions";
-import type { MatchCandidate } from "@/lib/banking/matching";
+import type { MatchedEntry, ReconcileRow, ReconciliationPage, StatementLineRow, UnmatchedLedgerRow } from "@/lib/banking/reconcile-page";
+import { DEFAULT_RECONCILE_VIEW, RECONCILE_SIZES, RECONCILE_SORTS, reconcileSizeOf, reconcileSortOf, type LineState, type ReconcileKind, type ReconcileTab, type ReconcileView } from "@/lib/banking/reconcile-list";
+import { Pager } from "@/components/ui/pager";
+import { SearchInput } from "@/components/ui/filters";
+import { Select } from "@/components/ui/field";
 import { UploadStatementModal } from "./upload-statement-modal";
 import { StatementImportsModal } from "./statement-imports-modal";
 import { ClassifyLedgerModal } from "./classify-ledger-modal";
 import { LinePanel } from "./line-panel";
-import { confirmChequeMatch, getChequeMatchesForAccount } from "./cheque-actions";
+import { confirmChequeMatch } from "./cheque-actions";
 import type { ChequeCandidate } from "@/lib/cheques/reconcile-rules";
 import type { AccountOption } from "./account-picker";
 import { NewPaymentModal } from "../payments/new-payment-modal";
 import { getPaymentFormOptions } from "../payments/actions";
-import { COMBINATION_WINDOW_DAYS, findCombination } from "@/lib/banking/combinations";
 import { DifferencePanel } from "./difference-panel";
 import { FlagDialog, FlagIcon } from "./flag-dialog";
 
@@ -38,23 +36,41 @@ import { useProblem } from "@/components/problem-dialog";
 import { D, DT } from "@/components/calendar/date-text";
 type BankAccountOption = { id: string; label: string };
 type PaymentOptions = Awaited<ReturnType<typeof getPaymentFormOptions>>;
-type Workspace = Awaited<ReturnType<typeof getReconciliationWorkspace>>;
-type Reconciliation = Awaited<ReturnType<typeof listReconciliationHistory>>[number];
 
-// What each bank line is waiting for: nothing (matched), your OK (an exact or a likely match found), or a transaction to be found or created.
-type State = "matched" | "exact" | "likely" | "none";
-type Row = { line: StatementLineRow; state: State; entries: MatchedEntry[]; suggestion: MatchCandidate | null; combo: UnmatchedLedgerRow[]; cheque: ChequeCandidate | null };
-type Filter = "todo" | "matched" | "flagged" | "all";
-const FILTERS: { key: Filter; label: string }[] = [
+const TABS: { key: ReconcileTab; label: string }[] = [
   { key: "todo", label: "To do" },
   { key: "matched", label: "Matched" },
   { key: "flagged", label: "Flagged" },
   { key: "all", label: "All" },
 ];
+const KINDS: { key: ReconcileKind; label: string; dot?: string }[] = [
+  { key: "all", label: "Everything" },
+  { key: "exact", label: "Exact match", dot: "bg-[var(--status-success-text)]" },
+  { key: "likely", label: "Needs your OK", dot: "bg-[var(--status-action-text)]" },
+  { key: "none", label: "Nothing found", dot: "bg-[var(--status-critical-text)]" },
+];
+
+// The order and the number of rows picked are remembered in this browser.
+const REMEMBER = "workdela.bank-reconciliation.list";
+function savedView(): ReconcileView {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(REMEMBER) ?? "{}");
+    return { ...DEFAULT_RECONCILE_VIEW, sort: reconcileSortOf(saved.sort), size: reconcileSizeOf(saved.size) };
+  } catch {
+    return DEFAULT_RECONCILE_VIEW; // nothing saved, or this browser does not allow it
+  }
+}
+function saveView(v: ReconcileView) {
+  try {
+    window.localStorage.setItem(REMEMBER, JSON.stringify({ sort: v.sort, size: v.size }));
+  } catch {
+    // Not remembered; the list still works.
+  }
+}
 
 // Green: an exact match (or already matched). Amber: a likely match that needs your OK. Red: nothing found.
 // How far a line has got is shown by a bar on the card's left edge; the card itself stays plain, so red means only "nothing found" and never "money out".
-const TONE: Record<State, string> = {
+const TONE: Record<LineState, string> = {
   matched: "border-l-[var(--status-success-text)]",
   exact: "border-l-[var(--status-success-text)]",
   likely: "border-l-[var(--status-action-text)]",
@@ -88,16 +104,18 @@ function differenceText(difference: number, hasStatement: boolean) {
 export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bankAccounts: BankAccountOption[]; offsetAccounts: AccountOption[] }) {
   const ask = useConfirm();
   const [bankAccountId, setBankAccountId] = useState(bankAccounts[0]?.id ?? "");
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
-  const [suggestions, setSuggestions] = useState<Record<string, MatchCandidate>>({});
-  // Cheques that have not cleared in the books yet and could be what a bank line is (see Issued and Received Cheques).
-  const [chequeMatches, setChequeMatches] = useState<Record<string, ChequeCandidate[]>>({});
-  const [history, setHistory] = useState<Reconciliation[]>([]);
+  const [workspace, setWorkspace] = useState<ReconciliationPage | null>(null);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<Filter>("todo");
+  const [view, setView] = useState<ReconcileView>(savedView);
+  const [search, setSearch] = useState("");
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const listTop = useRef<HTMLDivElement>(null);
+  // What is asked for now, and the number of the latest request: an answer to an older one is dropped.
+  const asked = useRef({ bankAccountId, view });
+  const request = useRef(0);
   const [showUpload, setShowUpload] = useState(false);
   const [showImports, setShowImports] = useState(false);
-  const [findingFor, setFindingFor] = useState<StatementLineRow | null>(null);
+  const [findingFor, setFindingFor] = useState<ReconcileRow | null>(null);
   const [recording, setRecording] = useState<{ line: StatementLineRow; options: PaymentOptions } | null>(null);
   const [classifyingLine, setClassifyingLine] = useState<UnmatchedLedgerRow | null>(null);
   const [showDifference, setShowDifference] = useState(false);
@@ -112,25 +130,43 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
   const today = todayIso();
 
   async function load() {
+    const { bankAccountId, view } = asked.current;
     if (!bankAccountId) return;
+    const mine = ++request.current;
     setLoading(true);
     try {
-      const [ws, sugg, hist, cheques] = await Promise.all([getReconciliationWorkspace(bankAccountId), getSuggestedMatchesForAccount(bankAccountId), listReconciliationHistory(bankAccountId), getChequeMatchesForAccount(bankAccountId)]);
-      setWorkspace(ws);
-      setSuggestions(sugg);
-      setChequeMatches(cheques);
-      setHistory(hist);
+      const next = await getReconciliationPage(bankAccountId, view);
+      if (mine === request.current) setWorkspace(next);
     } catch (e) {
-      report(e instanceof Error ? e.message : "Failed to load", null);
+      if (mine === request.current) report(e instanceof Error ? e.message : "Failed to load", null);
     } finally {
-      setLoading(false);
+      if (mine === request.current) setLoading(false);
     }
   }
 
   useEffect(() => {
+    asked.current = { bankAccountId, view };
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bankAccountId]);
+  }, [bankAccountId, view]);
+  useEffect(() => () => clearTimeout(searchTimer.current), []);
+
+  /** Narrows, orders or turns the list. Anything but a new page starts again from the first one. */
+  function show(change: Partial<ReconcileView>) {
+    const next = { ...view, page: 1, ...change };
+    if (change.sort || change.size) saveView(next);
+    setView(next);
+  }
+  function typeSearch(value: string) {
+    setSearch(value);
+    clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => setView((v) => ({ ...v, q: value.trim(), page: 1 })), 300);
+  }
+  function clearSearch() {
+    clearTimeout(searchTimer.current);
+    setSearch("");
+    show({ q: "", kind: "all" });
+  }
 
   // Runs one change, then reloads the list; a refusal is shown as a plain message.
   async function run(job: () => Promise<unknown>, failure: string) {
@@ -145,11 +181,14 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
     }
   }
 
-  const confirmSuggested = (line: StatementLineRow, c: MatchCandidate) =>
-    run(() => confirmMatch({ bankAccountId, statementLineIds: [line.id], journalLineIds: [c.journalLineId], matchType: c.tier, confidence: c.score }), "Failed to confirm the match");
-
-  const confirmCombination = (line: StatementLineRow, entries: UnmatchedLedgerRow[]) =>
-    run(() => confirmMatch({ bankAccountId, statementLineIds: [line.id], journalLineIds: entries.map((e) => e.journalLineId), matchType: "suggested" }), "Failed to confirm the match");
+  const confirmRow = ({ line, suggestion, combination }: ReconcileRow) =>
+    run(
+      () =>
+        suggestion
+          ? confirmMatch({ bankAccountId, statementLineIds: [line.id], journalLineIds: [suggestion.journalLineId], matchType: suggestion.tier, confidence: suggestion.score })
+          : confirmMatch({ bankAccountId, statementLineIds: [line.id], journalLineIds: combination, matchType: "suggested" }),
+      "Failed to confirm the match"
+    );
 
   // A bank line that proves a cheque cleared: this records the cheque's payment or receipt, dated the day of the line, and matches it.
   async function confirmCheque(line: StatementLineRow, c: ChequeCandidate) {
@@ -173,14 +212,14 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
     }
   }
 
-  async function unmatchLine(line: StatementLineRow) {
-    if (!line.matchId) return;
+  async function unmatchLine(matchId: string | null) {
+    if (!matchId) return;
     if (!(await ask("Undo this match? The bank line and the book entry go back to the list.", { confirmLabel: "Undo match", danger: true }))) return;
-    await run(() => unmatch(line.matchId!), "Failed to undo the match");
+    await run(() => unmatch(matchId), "Failed to undo the match");
   }
 
   async function okAll(count: number) {
-    if (!(await ask(`Confirm all ${count} exact match${count === 1 ? "" : "es"}? Each has the same amount and a matching entry in your books.`, { confirmLabel: "OK all" }))) return;
+    if (!(await ask(`Confirm ${count === 1 ? "the 1 exact match" : `all ${count} exact matches`} in this account, on every page? Each has the same amount and a matching entry in your books.`, { confirmLabel: "OK all" }))) return;
     setBusy(true);
     try {
       const r = await confirmExactMatches(bankAccountId);
@@ -227,41 +266,13 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
   if (!workspace && loading) return <p className="text-sm text-[var(--text-secondary)]">Loading...</p>;
   if (!workspace) return null;
 
+  const { history, lockedThrough, counts, exactToConfirm, rows } = workspace;
   const latest = history[0];
   const isLocked = latest?.status === "reconciled";
-  const lockedThrough = history.filter((h) => h.status === "reconciled").reduce((m, h) => (h.periodEnd > m ? h.periodEnd : m), "");
   const lockedOn = (date: string) => Boolean(lockedThrough) && date <= lockedThrough;
-  const hasStatement = workspace.statementLines.length > 0;
-
-  // One bank line can be several payments at once: when no single entry matches, look for entries that add up to it. These are only
-  // ever shown as a likely match; nothing is matched until the person says OK.
-  const combos: Record<string, UnmatchedLedgerRow[]> = {};
-  {
-    const taken = new Set(Object.values(suggestions).map((c) => c.journalLineId));
-    let pool = workspace.unmatchedLedger.filter((l) => !taken.has(l.journalLineId));
-    const window = COMBINATION_WINDOW_DAYS * 86400000;
-    for (const line of workspace.statementLines.filter((l) => l.matchStatus === "unmatched" && !suggestions[l.id]).sort((a, b) => a.transactionDate.localeCompare(b.transactionDate))) {
-      const near = pool.filter((l) => Math.abs(new Date(l.entryDate).getTime() - new Date(line.transactionDate).getTime()) <= window);
-      const ids = findCombination(near.map((l) => ({ id: l.journalLineId, cents: Math.round(l.signedAmount * 100), date: l.entryDate })), Math.round(line.amount * 100), line.transactionDate);
-      if (ids) {
-        combos[line.id] = near.filter((l) => ids.includes(l.journalLineId));
-        pool = pool.filter((l) => !ids.includes(l.journalLineId));
-      }
-    }
-  }
-  const rows: Row[] = workspace.statementLines.map((line) => {
-    if (line.matchStatus !== "unmatched") return { line, state: "matched", entries: workspace.matches[line.matchId ?? ""] ?? [], suggestion: null, combo: [], cheque: null };
-    const suggestion = suggestions[line.id] ?? null;
-    const combo = combos[line.id] ?? [];
-    // A ledger entry or a combination of entries wins; otherwise a cheque that has not cleared in the books yet.
-    const cheque = !suggestion && combo.length === 0 ? (chequeMatches[line.id]?.[0] ?? null) : null;
-    return { line, state: suggestion ? (suggestion.tier === "exact" ? "exact" : "likely") : combo.length ? "likely" : cheque ? (cheque.tier === "exact" ? "exact" : "likely") : "none", entries: [], suggestion, combo, cheque };
-  });
-  const todo = rows.filter((r) => r.state !== "matched");
-  const exactCount = todo.filter((r) => r.state === "exact" && !r.cheque && !lockedOn(r.line.transactionDate)).length;
-  const flaggedCount = rows.filter((r) => r.line.flagged).length;
-  const shown = rows.filter((r) => (filter === "todo" ? r.state !== "matched" : filter === "matched" ? r.state === "matched" : filter === "flagged" ? r.line.flagged : true));
-  const unmatchedBank = workspace.statementLines.filter((l) => l.matchStatus === "unmatched");
+  const hasStatement = workspace.lineCount > 0;
+  const narrowed = Boolean(view.q) || (view.tab === "todo" && view.kind !== "all");
+  const first = (workspace.page - 1) * view.size;
 
   return (
     <div className="space-y-4">
@@ -269,7 +280,10 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
         {bankAccounts.length > 1 ? (
           <div className="flex items-center gap-2">
             <label className="text-sm text-[var(--text-secondary)]">Bank Account:</label>
-            <select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} className="rounded border border-[var(--card-border)] bg-[var(--card-bg)] px-2 py-1.5 text-sm text-[var(--text-primary)]">
+            <select value={bankAccountId} onChange={(e) => {
+                setBankAccountId(e.target.value);
+                clearSearch();
+              }} className="rounded border border-[var(--card-border)] bg-[var(--card-bg)] px-2 py-1.5 text-sm text-[var(--text-primary)]">
               {bankAccounts.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.label}
@@ -323,48 +337,70 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div ref={listTop} className="scroll-mt-4 space-y-3">
         <div className="flex gap-1 overflow-x-auto border-b border-line">
-          {FILTERS.map((f) => (
+          {TABS.map((t) => (
             <button
-              key={f.key}
+              key={t.key}
               type="button"
-              onClick={() => setFilter(f.key)}
-              className={`relative inline-flex h-9 items-center whitespace-nowrap border-b-2 px-3 text-[13px] transition-colors ${filter === f.key ? "border-accent font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink"}`}
+              aria-current={view.tab === t.key || undefined}
+              onClick={() => show({ tab: t.key, kind: "all" })}
+              className={`relative inline-flex h-9 items-center whitespace-nowrap border-b-2 px-3 text-[13px] transition-colors ${view.tab === t.key ? "border-accent font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink"}`}
             >
-              {f.label}
-              {f.key === "todo" && todo.length > 0 ? ` (${todo.length})` : ""}
-              {f.key === "flagged" && flaggedCount > 0 ? ` (${flaggedCount})` : ""}
+              {t.label}
+              {t.key === "todo" && counts.all > 0 ? ` (${counts.all.toLocaleString()})` : ""}
+              {t.key === "flagged" && workspace.flaggedCount > 0 ? ` (${workspace.flaggedCount.toLocaleString()})` : ""}
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--text-secondary)]">
-          <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-[var(--status-success-text)]" /> Exact match</span>
-          <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-[var(--status-action-text)]" /> Likely match, needs your OK</span>
-          <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-[var(--status-critical-text)]" /> Nothing found</span>
-          {exactCount > 0 && (
-            <button type="button" disabled={busy} onClick={() => okAll(exactCount)} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 py-[5px] text-[13px] font-medium text-[var(--on-accent)] transition-colors hover:bg-accent-hover disabled:pointer-events-none disabled:opacity-50">
-              OK all {exactCount} exact
-            </button>
-          )}
+        <div className="flex flex-wrap items-center gap-2">
+          {view.tab === "todo" &&
+            KINDS.map((k) => (
+              <button
+                key={k.key}
+                type="button"
+                aria-pressed={view.kind === k.key}
+                onClick={() => show({ kind: k.key })}
+                className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 text-[13px] transition-colors ${view.kind === k.key ? "border-accent bg-selected font-medium text-ink" : "border-line-strong bg-surface text-ink-2 hover:bg-hover hover:text-ink"}`}
+              >
+                {k.dot && <span aria-hidden className={`h-2.5 w-2.5 rounded-sm ${k.dot}`} />}
+                {k.label} <span className="tnum">{counts[k.key].toLocaleString()}</span>
+              </button>
+            ))}
+          <SearchInput value={search} onChange={typeSearch} placeholder="Search text or amount" className="sm:ml-auto" />
+          <label className="flex items-center gap-1.5 text-xs text-ink-2">
+            Sort by
+            <Select value={view.sort} onChange={(e) => show({ sort: reconcileSortOf(e.target.value) })} className="w-40">
+              {RECONCILE_SORTS.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.label}
+                </option>
+              ))}
+            </Select>
+          </label>
         </div>
+        {view.tab === "todo" && exactToConfirm > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[var(--status-success-bg)] px-3 py-1.5 text-[13px] text-[var(--status-success-text)]">
+            <span>
+              {exactToConfirm.toLocaleString()} exact {exactToConfirm === 1 ? "match" : "matches"} in this account, on all pages
+            </span>
+            <button type="button" disabled={busy} onClick={() => okAll(exactToConfirm)} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 py-[5px] text-[13px] font-medium text-[var(--on-accent)] transition-colors hover:bg-accent-hover disabled:pointer-events-none disabled:opacity-50">
+              OK all exact
+            </button>
+          </div>
+        )}
       </div>
 
-      <div className="space-y-2">
-        {shown.map((r, i) => {
+      <div aria-busy={loading} className={`space-y-2 transition-opacity ${loading ? "opacity-60" : ""}`}>
+        {rows.map((r, i) => {
           const days = Math.floor((new Date(today).getTime() - new Date(r.line.transactionDate).getTime()) / 86400000);
           const locked = lockedOn(r.line.transactionDate);
-          const match: MatchedEntry[] =
-            r.state === "matched"
-              ? r.entries
-              : r.suggestion
-                ? [{ date: r.suggestion.entryDate, text: r.suggestion.memo || r.suggestion.description || r.suggestion.referenceNumber || "Ledger entry", amount: r.suggestion.signedAmount }]
-                : r.cheque
-                  ? [{ date: r.cheque.chequeDate, text: `Cheque ${r.cheque.chequeNumber} ${r.cheque.kind === "issued" ? "to" : "from"} ${r.cheque.party}. Not in your books until it is cleared here.`, amount: r.line.amount }]
-                  : r.combo.map((l) => ({ date: l.entryDate, text: l.memo || l.description || l.referenceNumber || "Ledger entry", amount: l.signedAmount }));
+          const match: MatchedEntry[] = r.cheque
+            ? [{ date: r.cheque.chequeDate, text: `Cheque ${r.cheque.chequeNumber} ${r.cheque.kind === "issued" ? "to" : "from"} ${r.cheque.party}. Not in your books until it is cleared here.`, amount: r.line.amount }]
+            : r.entries;
           return (
             <div key={r.line.id} className="grid grid-cols-[2rem_1fr_1fr] items-stretch gap-2 lg:grid-cols-[2rem_1fr_1fr_11rem]">
-              <div className="flex items-center justify-center text-xs text-[var(--text-secondary)]">{i + 1}</div>
+              <div className="flex items-center justify-center text-xs tnum text-[var(--text-secondary)]">{(first + i + 1).toLocaleString()}</div>
               <div className={`${CARD} ${TONE[r.state]}`}>
                 <p className="flex items-center justify-between gap-2 text-xs text-ink-2">
                   <span>
@@ -397,7 +433,7 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
                         <D value={m.date} />
                         {r.state === "likely" && r.suggestion ? ` · ${r.suggestion.score}% sure` : ""}
                         {r.cheque ? ` · cheque date · ${r.cheque.score}% sure` : ""}
-                        {r.combo.length > 1 && k === 0 ? ` · ${r.combo.length} entries add up to ${fmt(r.line.amount)}` : ""}
+                        {r.combination.length > 1 && k === 0 ? ` · ${r.combination.length} entries add up to ${fmt(r.line.amount)}` : ""}
                       </p>
                       <p className="flex items-center justify-between gap-3">
                         <span className="min-w-0 truncate">{m.text}</span>
@@ -411,7 +447,7 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
                 {r.state === "matched" ? (
                   <>
                     <StatusPill tone="success">Matched</StatusPill>
-                    <button type="button" disabled={busy || locked} onClick={() => unmatchLine(r.line)} className="text-xs text-red-600 hover:underline disabled:opacity-40">
+                    <button type="button" disabled={busy || locked} onClick={() => unmatchLine(r.matchId)} className="text-xs text-red-600 hover:underline disabled:opacity-40">
                       Undo match
                     </button>
                   </>
@@ -422,12 +458,12 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
                         Clear cheque
                       </button>
                     )}
-                    {(r.suggestion || r.combo.length > 0) && (
-                      <button type="button" disabled={busy || locked} onClick={() => (r.suggestion ? confirmSuggested(r.line, r.suggestion) : confirmCombination(r.line, r.combo))} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 py-[5px] text-[13px] font-medium text-[var(--on-accent)] transition-colors hover:bg-accent-hover disabled:pointer-events-none disabled:opacity-50">
+                    {(r.suggestion || r.combination.length > 0) && (
+                      <button type="button" disabled={busy || locked} onClick={() => confirmRow(r)} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 py-[5px] text-[13px] font-medium text-[var(--on-accent)] transition-colors hover:bg-accent-hover disabled:pointer-events-none disabled:opacity-50">
                         OK
                       </button>
                     )}
-                    <button type="button" disabled={busy || locked} onClick={() => setFindingFor(r.line)} className="rounded border border-[var(--card-border)] px-3 py-1.5 text-sm text-[var(--text-primary)] hover:bg-[var(--surface-muted-bg)] disabled:opacity-40">
+                    <button type="button" disabled={busy || locked} onClick={() => setFindingFor(r)} className="rounded border border-[var(--card-border)] px-3 py-1.5 text-sm text-[var(--text-primary)] hover:bg-[var(--surface-muted-bg)] disabled:opacity-40">
                       Find or create
                     </button>
                   </>
@@ -436,12 +472,39 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
             </div>
           );
         })}
-        {shown.length === 0 && (
+        {rows.length === 0 && (
           <p className="rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] p-6 text-center text-sm text-[var(--text-secondary)]">
-            {!hasStatement ? "No statement transactions imported yet. Upload your bank statement to begin." : filter === "todo" ? "Nothing left to do. Every bank line is matched." : "Nothing here."}
+            {!hasStatement ? (
+              "No statement transactions imported yet. Upload your bank statement to begin."
+            ) : narrowed ? (
+              <>
+                No bank lines match what you are looking for.{" "}
+                <button type="button" onClick={clearSearch} className="text-[var(--accent-text)] hover:underline">
+                  Show them all
+                </button>
+              </>
+            ) : view.tab === "todo" ? (
+              "Nothing left to do. Every bank line is matched."
+            ) : (
+              "Nothing here."
+            )}
           </p>
         )}
       </div>
+      <Pager
+        page={workspace.page}
+        size={view.size}
+        total={workspace.total}
+        one="bank line"
+        many="bank lines"
+        sizes={RECONCILE_SIZES}
+        remember={false}
+        onPage={(page) => {
+          show({ page });
+          listTop.current?.scrollIntoView({ block: "start" });
+        }}
+        onSize={(size) => show({ size })}
+      />
 
       <div className="flex items-center justify-between border-t border-[var(--card-border)] pt-4">
         <p className="text-xs text-[var(--text-secondary)]">{history.length > 0 ? `${history.length} past reconciliation${history.length === 1 ? "" : "s"} on record` : "No reconciliations recorded yet"}</p>
@@ -461,24 +524,23 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
       {findingFor && (
         <LinePanel
           bankAccountId={bankAccountId}
-          bankLedgerId={workspace.bankAccount.chartOfAccountsLink}
-          line={findingFor}
-          ledger={workspace.unmatchedLedger}
+          bankLedgerId={workspace.chartAccountId}
+          line={findingFor.line}
           accounts={offsetAccounts}
-          locked={lockedOn(findingFor.transactionDate)}
+          locked={lockedOn(findingFor.line.transactionDate)}
           onClose={() => setFindingFor(null)}
           onDone={load}
-          chequeCandidates={chequeMatches[findingFor.id] ?? []}
-          onConfirmCheque={(c) => confirmCheque(findingFor, c)}
-          onRecordPayment={() => recordPayment(findingFor)}
-          onFlag={() => setFlagging(findingFor)}
+          chequeCandidates={findingFor.cheques}
+          onConfirmCheque={(c) => confirmCheque(findingFor.line, c)}
+          onRecordPayment={() => recordPayment(findingFor.line)}
+          onFlag={() => setFlagging(findingFor.line)}
         />
       )}
       {recording && (
         <NewPaymentModal
           formOptions={recording.options}
           fixedDirection={recording.line.amount >= 0 ? "money_in" : "money_out"}
-          prefill={{ amount: Math.abs(recording.line.amount), date: recording.line.transactionDate, accountId: workspace.bankAccount.chartOfAccountsLink }}
+          prefill={{ amount: Math.abs(recording.line.amount), date: recording.line.transactionDate, accountId: workspace.chartAccountId }}
           onCancel={() => setRecording(null)}
           onDone={() => {
             setRecording(null);
@@ -490,8 +552,7 @@ export function ReconciliationWorkspace({ bankAccounts, offsetAccounts }: { bank
         <DifferencePanel
           statementBalance={workspace.statementBalance}
           ledgerBalance={workspace.ledgerBalance}
-          unmatchedBank={unmatchedBank}
-          unmatchedLedger={workspace.unmatchedLedger}
+          bankAccountId={bankAccountId}
           locked={lockedOn}
           onClassify={(l) => {
             setShowDifference(false);

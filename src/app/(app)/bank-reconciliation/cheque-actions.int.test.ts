@@ -9,6 +9,7 @@ import { todayIso } from "@/lib/calendar";
 import { issueCheque } from "@/lib/cheques/cheques";
 import { depositReceived, receiveCheque } from "@/lib/cheques/received";
 import { matchChequeToLine } from "@/lib/cheques/reconcile";
+import { DEFAULT_RECONCILE_VIEW } from "@/lib/banking/reconcile-list";
 import { cashBalanceAsOf } from "@/lib/dashboard/cash-flow";
 
 // A bank line that proves a cheque cleared records the cheque's payment and matches it to the line in one step.
@@ -57,11 +58,14 @@ afterAll(async () => {
   await org.remove();
 });
 
+/** The cheques offered for each bank line still to do. */
+const chequesFound = async () => Object.fromEntries((await A.getReconciliationPage(bankId, DEFAULT_RECONCILE_VIEW)).rows.filter((r) => r.cheques.length > 0).map((r) => [r.line.id, r.cheques]));
+
 describe("matching a bank line to a cheque", () => {
   it("offers the cheque for a bank line with the same amount and its number", async () => {
     await issue("004512", 8000, 5);
     await importRows([`${ago(3)},CLG CHQ 4512,-8000`, `${ago(3)},Monthly charge,-100`]);
-    const found = await C.getChequeMatchesForAccount(bankId);
+    const found = await chequesFound();
     const line = await lineOf("CLG CHQ 4512");
     expect(found[line.id]).toHaveLength(1);
     expect(found[line.id][0]).toMatchObject({ kind: "issued", chequeNumber: "004512", tier: "exact", party: "Match Supplier" });
@@ -70,7 +74,7 @@ describe("matching a bank line to a cheque", () => {
 
   it("clears the cheque and matches the line in one step", async () => {
     const line = await lineOf("CLG CHQ 4512");
-    const [cheque] = await db.select().from(issuedCheques).where(eq(issuedCheques.chequeNumber, "004512"));
+    const [cheque] = await db.select().from(issuedCheques).where(and(eq(issuedCheques.tenantId, org.tenantId), eq(issuedCheques.chequeNumber, "004512")));
     const before = await balance();
     const r = await C.confirmChequeMatch({ bankAccountId: bankId, statementLineId: line.id, kind: "issued", chequeId: cheque.id, score: 100 });
     expect(r).toEqual({ ok: true });
@@ -83,7 +87,7 @@ describe("matching a bank line to a cheque", () => {
 
   it("will not match the same cheque twice, or a line that is already matched", async () => {
     const line = await lineOf("CLG CHQ 4512");
-    const [cheque] = await db.select().from(issuedCheques).where(eq(issuedCheques.chequeNumber, "004512"));
+    const [cheque] = await db.select().from(issuedCheques).where(and(eq(issuedCheques.tenantId, org.tenantId), eq(issuedCheques.chequeNumber, "004512")));
     const again = await C.confirmChequeMatch({ bankAccountId: bankId, statementLineId: line.id, kind: "issued", chequeId: cheque.id });
     expect(again.ok).toBe(false);
   });
@@ -92,7 +96,7 @@ describe("matching a bank line to a cheque", () => {
     const { id } = await receiveCheque(org.tenantId, org.userId, { customerId, drawerBank: "Nabil Bank", chequeNumber: "778801", amount: 5000, receivedDate: ago(8), chequeDate: ago(6), memo: null }, today);
     await depositReceived(org.tenantId, id, bankLedgerId, ago(5), today);
     await importRows([`${ago(2)},CHQ DEP 778801,5000`]);
-    const found = await C.getChequeMatchesForAccount(bankId);
+    const found = await chequesFound();
     const line = await lineOf("CHQ DEP 778801");
     expect(found[line.id][0]).toMatchObject({ kind: "received", chequeNumber: "778801", tier: "exact" });
     const before = await balance();
@@ -106,14 +110,14 @@ describe("matching a bank line to a cheque", () => {
     await issue("004513", 3000, 4);
     await importRows([`${ago(1)},Some withdrawal,-3100`]);
     const line = await lineOf("Some withdrawal");
-    const [cheque] = await db.select().from(issuedCheques).where(eq(issuedCheques.chequeNumber, "004513"));
+    const [cheque] = await db.select().from(issuedCheques).where(and(eq(issuedCheques.tenantId, org.tenantId), eq(issuedCheques.chequeNumber, "004513")));
     const r = await C.confirmChequeMatch({ bankAccountId: bankId, statementLineId: line.id, kind: "issued", chequeId: cheque.id });
     expect(r.ok).toBe(false);
     expect((await db.select().from(issuedCheques).where(eq(issuedCheques.id, cheque.id)))[0].status).toBe("issued");
   });
 
   it("takes the clearing back when the match cannot be made", async () => {
-    const [cheque] = await db.select().from(issuedCheques).where(eq(issuedCheques.chequeNumber, "004513"));
+    const [cheque] = await db.select().from(issuedCheques).where(and(eq(issuedCheques.tenantId, org.tenantId), eq(issuedCheques.chequeNumber, "004513")));
     await importRows([`${ago(1)},CHQ 4513 clearing,-3000`]);
     const line = await lineOf("CHQ 4513 clearing");
     const before = await balance();

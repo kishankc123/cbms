@@ -1,28 +1,16 @@
-import { and, eq, gte, lte, notInArray, isNull, sql } from "drizzle-orm";
-import { db } from "@/db";
-import { journalLines, journalEntries, bankReconciliationMatchJournalLines, bankReconciliationMatches } from "@/db/schema";
-import { expenseTexts, withExpenseText } from "@/lib/ledger/expense-text";
+import { createHash } from "node:crypto";
+import { COMBINATION_WINDOW_DAYS, findCombination, type CombinationEntry } from "./combinations";
 
-export type MatchCandidate = {
-  journalLineId: string;
-  journalEntryId: string;
-  entryDate: string;
-  memo: string | null;
-  referenceNumber: string | null;
-  description: string | null;
-  signedAmount: number;
-  score: number;
-  tier: "exact" | "suggested";
-};
+// Which book entry each unmatched bank line is likely to be. Pure rules, no database: the bank lines and the entries still to be matched
+// are read once and everything is worked out together, so a long statement costs no more trips to the database than a short one.
 
-const DATE_WINDOW_DAYS = 10;
-const round2 = (n: number) => Math.round(n * 100) / 100;
+export type LineToMatch = { id: string; date: string; amount: number; description: string; reference: string };
+export type EntryToMatch = { journalLineId: string; date: string; amount: number; memo: string | null; description: string | null; reference: string | null };
+export type Suggestion = { journalLineId: string; score: number; tier: "exact" | "suggested" };
 
-function daysBetween(a: string, b: string) {
-  const da = new Date(a + "T00:00:00Z").getTime();
-  const db_ = new Date(b + "T00:00:00Z").getTime();
-  return Math.abs(da - db_) / 86400000;
-}
+export const MATCH_WINDOW_DAYS = 10;
+const cents = (n: number) => Math.round(n * 100);
+const dayOf = (date: string) => Date.parse(date + "T00:00:00Z") / 86_400_000;
 
 function textOverlapScore(a: string, b: string) {
   const na = a.toLowerCase().trim();
@@ -38,100 +26,81 @@ function textOverlapScore(a: string, b: string) {
   return overlap / Math.max(tokensA.size, tokensB.size);
 }
 
-// Deterministic weighted-scoring match — not ML. Amount must match exactly
-// (within rounding) to be considered a candidate at all; date proximity,
-// reference-number agreement, and description similarity add up the rest of
-// the confidence score. Every candidate still requires an explicit user
-// confirmation to become a real match (see actions.ts) — nothing here
-// auto-reconciles.
-export async function findMatchCandidates(
-  tenantId: string,
-  chartAccountId: string,
-  statementLine: { transactionDate: string; amount: number; description: string; reference: string }
-): Promise<MatchCandidate[]> {
-  const from = new Date(statementLine.transactionDate + "T00:00:00Z");
-  from.setUTCDate(from.getUTCDate() - DATE_WINDOW_DAYS);
-  const to = new Date(statementLine.transactionDate + "T00:00:00Z");
-  to.setUTCDate(to.getUTCDate() + DATE_WINDOW_DAYS);
-  const fromStr = from.toISOString().slice(0, 10);
-  const toStr = to.toISOString().slice(0, 10);
+/**
+ * How well a book entry fits a bank line, or null when it cannot be the one. The amount must be the same and the dates close; the nearness
+ * of the dates, the reference and the wording make up the rest. Nothing is matched by this alone: every match still needs a person's OK.
+ */
+export function scoreMatch(line: LineToMatch, entry: EntryToMatch): number | null {
+  if (cents(line.amount) !== cents(entry.amount)) return null;
+  const gap = Math.abs(dayOf(line.date) - dayOf(entry.date));
+  if (gap > MATCH_WINDOW_DAYS) return null;
+  let score = 50;
+  if (gap === 0) score += 20;
+  else if (gap <= 3) score += 10;
+  else if (gap <= 7) score += 5;
+  if (line.reference && entry.reference) score += textOverlapScore(line.reference, entry.reference) * 20;
+  score += Math.max(textOverlapScore(line.description, entry.description ?? ""), textOverlapScore(line.description, entry.memo ?? "")) * 10;
+  return Math.min(100, Math.round(score));
+}
 
-  const alreadyMatched = await db
-    .select({ id: bankReconciliationMatchJournalLines.journalLineId })
-    .from(bankReconciliationMatchJournalLines)
-    .innerJoin(bankReconciliationMatches, eq(bankReconciliationMatches.id, bankReconciliationMatchJournalLines.matchId))
-    .where(eq(bankReconciliationMatches.tenantId, tenantId));
-  const excludeIds = alreadyMatched.map((r) => r.id);
-
-  const rows = await db
-    .select({
-      journalLineId: journalLines.id,
-      journalEntryId: journalEntries.id,
-      entryDate: journalEntries.entryDate,
-      memo: journalEntries.memo,
-      sourceType: journalEntries.sourceType,
-      sourceId: journalEntries.sourceId,
-      referenceNumber: journalEntries.referenceNumber,
-      description: journalLines.description,
-      debitAmount: journalLines.debitAmount,
-      creditAmount: journalLines.creditAmount,
-    })
-    .from(journalLines)
-    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.journalEntryId))
-    .where(
-      and(
-        eq(journalEntries.tenantId, tenantId),
-        eq(journalLines.accountId, chartAccountId),
-        eq(journalEntries.isReversed, false),
-        isNull(journalEntries.reversalOfId),
-        gte(journalEntries.entryDate, fromStr),
-        lte(journalEntries.entryDate, toStr),
-        excludeIds.length > 0 ? notInArray(journalLines.id, excludeIds) : sql`true`
-      )
-    );
-
-  const candidates: MatchCandidate[] = [];
-  for (const r of rows) {
-    const signedAmount = round2(Number(r.debitAmount) - Number(r.creditAmount));
-    if (Math.abs(signedAmount - round2(statementLine.amount)) > 0.01) continue;
-
-    let score = 50; // amount-exact baseline
-    const dateDiff = daysBetween(r.entryDate, statementLine.transactionDate);
-    if (dateDiff === 0) score += 20;
-    else if (dateDiff <= 3) score += 10;
-    else if (dateDiff <= 7) score += 5;
-
-    if (statementLine.reference && r.referenceNumber) {
-      const refScore = textOverlapScore(statementLine.reference, r.referenceNumber);
-      score += refScore * 20;
-    }
-
-    const descScore = Math.max(
-      textOverlapScore(statementLine.description, r.description ?? ""),
-      textOverlapScore(statementLine.description, r.memo ?? "")
-    );
-    score += descScore * 10;
-
-    score = Math.min(100, Math.round(score));
-    if (score < 50) continue;
-
-    candidates.push({
-      journalLineId: r.journalLineId,
-      journalEntryId: r.journalEntryId,
-      entryDate: r.entryDate,
-      memo: r.memo,
-      referenceNumber: r.referenceNumber,
-      description: r.description,
-      signedAmount,
-      score,
-      tier: score >= 90 ? "exact" : "suggested",
-    });
+/**
+ * The best entry for every bank line that has one. The surest pairs are settled first and an entry is given to one line only, so two bank
+ * lines of the same amount are never both offered the same entry.
+ */
+export function suggestMatches(lines: readonly LineToMatch[], entries: readonly EntryToMatch[]): Map<string, Suggestion> {
+  const byAmount = new Map<number, EntryToMatch[]>();
+  for (const e of entries) {
+    const list = byAmount.get(cents(e.amount));
+    if (list) list.push(e);
+    else byAmount.set(cents(e.amount), [e]);
   }
+  const pairs: { lineId: string; journalLineId: string; score: number; gap: number }[] = [];
+  for (const line of lines) {
+    for (const e of byAmount.get(cents(line.amount)) ?? []) {
+      const score = scoreMatch(line, e);
+      if (score !== null) pairs.push({ lineId: line.id, journalLineId: e.journalLineId, score, gap: Math.abs(dayOf(line.date) - dayOf(e.date)) });
+    }
+  }
+  // The ids last, so the same books always give the same answer.
+  pairs.sort((a, b) => b.score - a.score || a.gap - b.gap || a.lineId.localeCompare(b.lineId) || a.journalLineId.localeCompare(b.journalLineId));
+  const out = new Map<string, Suggestion>();
+  const taken = new Set<string>();
+  for (const p of pairs) {
+    if (out.has(p.lineId) || taken.has(p.journalLineId)) continue;
+    out.set(p.lineId, { journalLineId: p.journalLineId, score: p.score, tier: p.score >= 90 ? "exact" : "suggested" });
+    taken.add(p.journalLineId);
+  }
+  return out;
+}
 
-  candidates.sort((a, b) => b.score - a.score);
-  // What the expense was for goes beside the number in what is shown; the score above was worked out on the entry's own text.
-  const found = new Set(candidates.map((c) => c.journalLineId));
-  const shown = rows.filter((r) => found.has(r.journalLineId));
-  const spent = await expenseTexts(tenantId, shown.map((r) => ({ entryId: r.journalEntryId, sourceType: r.sourceType, sourceId: r.sourceId })));
-  return candidates.map((c) => ({ ...c, memo: withExpenseText(c.memo, spent.get(c.journalEntryId)) }));
+// Looking for entries that add up is by far the slowest part, and the answer only changes when the entries near a line do. The answers are kept
+// (under a fingerprint of everything that went into them), so turning a page or confirming one match does not search for every line again.
+const answers = new Map<string, string[] | null>();
+const MAX_ANSWERS = 20_000;
+function combinationFor(near: CombinationEntry[], target: number, date: string): string[] | null {
+  const key = createHash("sha1")
+    .update(`${target}|${date}|${near.map((e) => `${e.id}:${e.cents}:${e.date}`).join("|")}`)
+    .digest("base64");
+  const known = answers.get(key);
+  if (known !== undefined) return known;
+  const ids = findCombination(near, target, date);
+  if (answers.size >= MAX_ANSWERS) answers.delete(answers.keys().next().value!);
+  answers.set(key, ids);
+  return ids;
+}
+
+/** For the lines with no single entry: the entries that add up to each, oldest bank line first, an entry never used twice. */
+export function suggestCombinations(lines: readonly LineToMatch[], entries: readonly EntryToMatch[], suggested: ReadonlyMap<string, Suggestion>): Map<string, string[]> {
+  const taken = new Set([...suggested.values()].map((s) => s.journalLineId));
+  const pool = entries.filter((e) => !taken.has(e.journalLineId)).map((e) => ({ id: e.journalLineId, cents: cents(e.amount), date: e.date, day: dayOf(e.date) }));
+  const out = new Map<string, string[]>();
+  for (const line of lines.filter((l) => !suggested.has(l.id)).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))) {
+    const day = dayOf(line.date);
+    const near = pool.filter((e) => !taken.has(e.id) && Math.abs(e.day - day) <= COMBINATION_WINDOW_DAYS);
+    const ids = near.length > 1 ? combinationFor(near, cents(line.amount), line.date) : null;
+    if (!ids) continue;
+    out.set(line.id, ids);
+    ids.forEach((id) => taken.add(id));
+  }
+  return out;
 }

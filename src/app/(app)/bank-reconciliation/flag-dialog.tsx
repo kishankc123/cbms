@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { D } from "@/components/calendar/date-text";
 import { useProblem } from "@/components/problem-dialog";
-import { setLineFlag, type StatementLineRow } from "./actions";
+import { setLineFlag } from "./actions";
+import type { StatementLineRow } from "@/lib/banking/reconcile-page";
 
 const fmt = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2 });
 

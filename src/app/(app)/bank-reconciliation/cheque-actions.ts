@@ -6,25 +6,8 @@ import { db } from "@/db";
 import { bankAccounts, bankReconciliations, bankStatementLines } from "@/db/schema";
 import { requireTenantSession, can } from "@/lib/session";
 import { todayIso } from "@/lib/calendar";
-import { chequeCandidatesForLines, matchChequeToLine, type ChequeCandidate } from "@/lib/cheques/reconcile";
+import { matchChequeToLine } from "@/lib/cheques/reconcile";
 import { confirmMatch } from "./actions";
-
-/** For every unmatched bank line, the cheques not yet cleared in the books that it could be. */
-export async function getChequeMatchesForAccount(bankAccountId: string): Promise<Record<string, ChequeCandidate[]>> {
-  const session = await requireTenantSession();
-  if (!can(session, "bank_reconciliation", "view")) throw new Error("Not permitted");
-  const [bank] = await db.select().from(bankAccounts).where(and(eq(bankAccounts.id, bankAccountId), eq(bankAccounts.tenantId, session.tenantId))).limit(1);
-  if (!bank) throw new Error("Bank account not found");
-  const lines = await db
-    .select()
-    .from(bankStatementLines)
-    .where(and(eq(bankStatementLines.tenantId, session.tenantId), eq(bankStatementLines.bankAccountId, bankAccountId), eq(bankStatementLines.matchStatus, "unmatched")));
-  return chequeCandidatesForLines(
-    session.tenantId,
-    bank.chartOfAccountsLink,
-    lines.map((l) => ({ id: l.id, date: l.transactionDate, amount: Number(l.amount), description: l.description ?? "", reference: l.reference ?? "" }))
-  );
-}
 
 /**
  * Confirms that a bank line is a cheque clearing. This records the payment or receipt the cheque stands for (dated the day of the bank line),
