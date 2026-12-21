@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { D } from "@/components/calendar/date-text";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useProblem } from "@/components/problem-dialog";
-import { confirmMatch, createBankTransaction, type StatementLineRow, type UnmatchedLedgerRow } from "./actions";
+import { confirmMatch, createBankTransaction, getUnmatchedLedger } from "./actions";
+import type { StatementLineRow, UnmatchedLedgerRow } from "@/lib/banking/reconcile-page";
 import { AccountPicker, postableAccounts, type AccountOption } from "./account-picker";
 import { FlagIcon } from "./flag-dialog";
 import type { ChequeCandidate } from "@/lib/cheques/reconcile-rules";
@@ -13,6 +14,9 @@ const fmt = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const dayGap = (a: string, b: string) => Math.abs(new Date(a).getTime() - new Date(b).getTime()) / 86400000;
 const field = "w-full rounded border border-[var(--card-border)] bg-[var(--card-bg)] px-3 py-1.5 text-sm text-[var(--text-primary)]";
+
+const NONE: UnmatchedLedgerRow[] = [];
+const MOST_SHOWN = 100;
 
 type Tab = "find" | "create";
 type Row = { accountId: string; amount: string };
@@ -30,7 +34,6 @@ export function LinePanel({
   bankAccountId,
   bankLedgerId,
   line,
-  ledger,
   accounts,
   locked,
   onClose,
@@ -43,7 +46,6 @@ export function LinePanel({
   bankAccountId: string;
   bankLedgerId: string | null;
   line: StatementLineRow;
-  ledger: UnmatchedLedgerRow[];
   accounts: AccountOption[];
   locked: boolean;
   onClose: () => void;
@@ -55,6 +57,9 @@ export function LinePanel({
   onFlag: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("find");
+  const [loaded, setLoaded] = useState<UnmatchedLedgerRow[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const ledger = loaded ?? NONE;
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
   const [differenceAccount, setDifferenceAccount] = useState("");
@@ -64,6 +69,16 @@ export function LinePanel({
   const { report, dialog } = useProblem();
   const choices = useMemo(() => postableAccounts(accounts, bankLedgerId), [accounts, bankLedgerId]);
   const moneyIn = line.amount >= 0;
+
+  useEffect(() => {
+    let open = true;
+    getUnmatchedLedger(bankAccountId)
+      .then((rows) => open && setLoaded(rows))
+      .catch(() => open && setFailed(true));
+    return () => {
+      open = false;
+    };
+  }, [bankAccountId]);
 
   // Closest first: an entry for the same amount near the same date is the likely one.
   const sorted = useMemo(() => {
@@ -155,10 +170,16 @@ export function LinePanel({
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search your books by description, reference or amount" className={field} />
             <div className="max-h-64 overflow-y-auto rounded border border-[var(--card-border)]">
               {sorted.length === 0 ? (
-                <p className="p-6 text-center text-sm text-[var(--text-secondary)]">{ledger.length === 0 ? "Everything in your books for this account is already matched." : "Nothing matches that search."}</p>
+                <p className="p-6 text-center text-sm text-[var(--text-secondary)]">{failed
+                    ? "Your book entries couldn't be loaded. Close this window and try again."
+                    : !loaded
+                      ? "Loading your book entries..."
+                      : ledger.length === 0
+                        ? "Everything in your books for this account is already matched."
+                        : "Nothing matches that search."}</p>
               ) : (
                 <ul className="divide-y divide-[var(--card-border)]">
-                  {sorted.map((l) => (
+                  {sorted.slice(0, MOST_SHOWN).map((l) => (
                     <li key={l.journalLineId}>
                       <label className="flex cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-[var(--surface-muted-bg)]">
                         <input
@@ -184,6 +205,12 @@ export function LinePanel({
                 </ul>
               )}
             </div>
+
+            {sorted.length > MOST_SHOWN && (
+              <p className="text-xs text-[var(--text-secondary)]">
+                Showing the {MOST_SHOWN} closest of {sorted.length.toLocaleString()} entries. Search to find any other.
+              </p>
+            )}
 
             <div className="flex flex-wrap items-center gap-3 text-sm">
               <span className="text-[var(--text-secondary)]">

@@ -8,6 +8,7 @@ import { createTempOrg } from "@/test/temp-org";
 import { createSubAccount } from "@/lib/ledger/control-accounts";
 import { postJournalEntry } from "@/lib/ledger/post";
 import { assertSourceNotReconciled } from "@/lib/ledger/reconciliation-guards";
+import { DEFAULT_RECONCILE_VIEW, type ReconcileView } from "@/lib/banking/reconcile-list";
 import { assertNoLaterPayments } from "@/lib/ledger/account-guards";
 
 let org: Awaited<ReturnType<typeof createTempOrg>>;
@@ -20,6 +21,7 @@ vi.mock("@/lib/session", () => ({
 }));
 
 const A = await import("./actions");
+const everything: ReconcileView = { ...DEFAULT_RECONCILE_VIEW, tab: "all", size: 200 };
 
 const acct = async (tenantId: string, code: string) => (await db.select().from(accounts).where(and(eq(accounts.tenantId, tenantId), eq(accounts.code, code))))[0];
 let bankId: string;
@@ -183,12 +185,12 @@ describe("the Home overview of bank accounts", () => {
     expect(overview.length).toBeGreaterThan(0);
     expect(overview.every((a) => mine.some((m) => m.id === a.id))).toBe(true);
     for (const a of overview) {
-      const ws = await A.getReconciliationWorkspace(a.id);
+      const ws = await A.getReconciliationPage(a.id, everything);
       expect(a.statementBalance).toBe(ws.statementBalance);
       expect(a.ledgerBalance).toBe(ws.ledgerBalance);
       expect(a.difference).toBe(ws.difference);
-      expect(a.unreconciled).toBe(ws.statementLines.filter((l) => l.matchStatus !== "matched").length);
-      expect(a.updatedUpTo).toBe(ws.statementLines.length ? ws.statementLines.map((l) => l.transactionDate).sort().pop() : null);
+      expect(a.unreconciled).toBe(ws.counts.all);
+      expect(a.updatedUpTo).toBe(ws.rows[0]?.line.transactionDate ?? null);
       expect(a.kind).toBe("bank");
     }
   }, 120_000);
@@ -222,9 +224,10 @@ describe("the single list: OK all, and what a match was made to", () => {
     expect(alpha.matchStatus).toBe("matched");
     expect(orphan.matchStatus).toBe("unmatched");
 
-    const ws = await A.getReconciliationWorkspace(bankId);
-    const shown = ws.statementLines.find((l) => l.id === alpha.id)!;
-    expect(ws.matches[shown.matchId!]).toEqual([{ date: "2026-11-03", text: "Sale to Alpha", amount: 1234.5 }]);
+    const ws = await A.getReconciliationPage(bankId, everything);
+    const shown = ws.rows.find((r) => r.line.id === alpha.id)!;
+    expect(shown.state).toBe("matched");
+    expect(shown.entries).toEqual([{ date: "2026-11-03", text: "Sale to Alpha", amount: 1234.5 }]);
 
     // nothing exact is left to confirm, so asking again confirms nothing and breaks nothing
     expect(await A.confirmExactMatches(bankId)).toEqual({ confirmed: 0, skipped: 0 });
@@ -303,7 +306,7 @@ describe("flagging a bank line for review", () => {
   it("flags with a note, shows it on the line and the Home count, and takes it off again", async () => {
     await A.confirmStatementImport({ bankAccountId: bankId, fileName: "flag.csv", base64: csvOf(["2027-01-05,Looks odd,321.09"]), mapping: { date: "Date", description: "Description", amount: "Amount" }, saveAsTemplateName: "" });
     const line = (await stmtLines()).find((l) => l.description === "Looks odd")!;
-    const flaggedNow = async () => (await A.getReconciliationWorkspace(bankId)).statementLines.find((l) => l.id === line.id)!;
+    const flaggedNow = async () => (await A.getReconciliationPage(bankId, everything)).rows.find((r) => r.line.id === line.id)!.line;
     const homeCount = async () => (await A.getReconciliationOverview()).find((a) => a.id === bankId)!.flagged;
     expect(await flaggedNow()).toMatchObject({ flagged: false, flagNote: null });
     const before = await homeCount();
@@ -427,5 +430,55 @@ describe("deleting a bank account that has no history", () => {
     expect(withStatements.canDelete).toBe(false);
     await expect(A.deleteBankAccount({ bankAccountId: bankId })).rejects.toThrow(/statements or reconciliations|transaction history/);
     await expect(A.deleteBankAccount({ bankAccountId: "00000000-0000-0000-0000-000000000000" })).rejects.toThrow(/not found/);
+  });
+});
+
+describe("the list a page at a time", () => {
+  const csvOf = (rows: string[]) => Buffer.from(["Date,Description,Amount", ...rows].join("\n")).toString("base64");
+
+  it("sorts, searches and pages over the whole account, and each filter agrees with its count", async () => {
+    const rows = Array.from({ length: 60 }, (_, i) => `2027-03-${String((i % 28) + 1).padStart(2, "0")},Paged line ${i},${70000 + i}`);
+    await A.confirmStatementImport({ bankAccountId: bankId, fileName: "paged.csv", base64: csvOf(rows), mapping: { date: "Date", description: "Description", amount: "Amount" }, saveAsTemplateName: "" });
+    await dr("2027-03-01", 70000);
+    await dr("2027-03-02", 30000);
+    await dr("2027-03-02", 40001);
+
+    const ask = (change: Partial<ReconcileView>) => A.getReconciliationPage(bankId, { ...DEFAULT_RECONCILE_VIEW, q: "paged line", ...change });
+    const one = await ask({ sort: "largest" });
+    const two = await ask({ sort: "largest", page: 2 });
+    expect([one.total, one.rows.length, two.rows.length]).toEqual([60, 50, 10]);
+    expect(one.rows[0].line.amount).toBe(70059);
+    expect(new Set([...one.rows, ...two.rows].map((r) => r.line.id)).size).toBe(60);
+    // one past the end gives the last page
+    expect((await ask({ sort: "largest", page: 9 })).page).toBe(2);
+    // an amount typed with commas is found
+    expect((await ask({ q: "70,059.00" })).rows.map((r) => r.line.description)).toEqual(["Paged line 59"]);
+
+    // a single entry, and two that add up, are found whatever page the line is on
+    const lowest = await ask({ sort: "smallest" });
+    expect(lowest.rows[0]).toMatchObject({ state: "likely", suggestion: { tier: "suggested" }, combination: [] });
+    expect(lowest.rows[1]).toMatchObject({ state: "likely", suggestion: null });
+    expect(lowest.rows[1].combination).toHaveLength(2);
+    expect(lowest.rows[1].entries.map((e) => e.amount).sort()).toEqual([30000, 40001]);
+
+    const kinds = await Promise.all((["exact", "likely", "none"] as const).map(async (kind) => ({ kind, page: await ask({ q: "", kind }) })));
+    for (const { kind, page } of kinds) {
+      expect(page.total).toBe(page.counts[kind]);
+      expect(page.rows.every((r) => r.state === kind)).toBe(true);
+    }
+    expect(kinds.reduce((s, k) => s + k.page.total, 0)).toBe(one.counts.all);
+    // the balances are the whole account's, whatever is being looked at
+    expect([two.statementBalance, two.ledgerBalance]).toEqual([one.statementBalance, one.ledgerBalance]);
+
+    // the two sides not yet matched explain the whole difference
+    const lists = await A.getDifferenceLists(bankId);
+    expect(lists.unmatchedBank).toHaveLength(one.counts.all);
+    const gap = lists.unmatchedBank.reduce((s, l) => s + l.amount, 0) - lists.unmatchedLedger.reduce((s, l) => s + l.signedAmount, 0);
+    expect(gap).toBeCloseTo(one.difference, 2);
+    expect((await A.getUnmatchedLedger(bankId)).length).toBe(lists.unmatchedLedger.length);
+  }, 200_000);
+
+  it("refuses another organization's bank account", async () => {
+    await expect(A.getReconciliationPage("00000000-0000-0000-0000-000000000001", DEFAULT_RECONCILE_VIEW)).rejects.toThrow(/not found/);
   });
 });

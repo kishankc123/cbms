@@ -20,6 +20,7 @@ import { MONEY_IN_TYPE_OPTIONS, MONEY_OUT_TYPE_OPTIONS, PAYMENT_METHOD_OPTIONS, 
 import { ConfirmDialog } from "../sales/confirm-dialog";
 import { SavedScreen } from "@/components/saved-screen";
 import { Amount } from "@/components/ui/data-table";
+import { SearchInput } from "@/components/ui/filters";
 import { useProblem } from "@/components/problem-dialog";
 import { LedgerSelect, PaymentModeSelect, useLedgerOptions } from "@/components/payment-mode-select";
 import { methodForMode } from "@/lib/payment-mode-rules";
@@ -69,7 +70,9 @@ function flattenAccounts(groups: FormOptions["cashBankAccounts"]) {
 }
 
 type TaxItem = Awaited<ReturnType<typeof getPayableTaxItems>>[number];
-type OutstandingRow = { id: string; label: string; date: string; outstanding: number };
+type OutstandingRow = { id: string; label: string; date: string; outstanding: number; description: string; category: string; payee: string };
+/** A search box appears over the expenses to settle once there are more than this many. */
+const SEARCH_OVER = 10;
 
 /** What the next new payment starts with after one is saved: a day's payments usually share the date, the kind of payment and how it was paid. */
 type Carry = { paymentDate: string; direction: Direction; paymentType: string; accountId: string; paymentModeId: string; paymentModeName: string };
@@ -147,6 +150,7 @@ function PaymentForm({
   const [refundable, setRefundable] = useState<{ credit: number; total: number } | null>(null);
   const [outstanding, setOutstanding] = useState<OutstandingRow[]>([]);
   const [allocated, setAllocated] = useState<Record<string, string>>({});
+  const [expenseSearch, setExpenseSearch] = useState("");
   // True while the amount was filled in from the ticked expenses, so it keeps following them until the person types an amount of their own.
   const amountAuto = useRef(false);
 
@@ -203,6 +207,7 @@ function PaymentForm({
   useEffect(() => {
     setOutstanding([]);
     setAllocated({});
+    setExpenseSearch("");
     // Back on the party the payment was recorded for, an edit starts with what it already settles ticked.
     const seedOwn = () => {
       if (editing && customerId === (editing.customerId ?? "") && vendorId === (editing.vendorId ?? "")) {
@@ -211,7 +216,7 @@ function PaymentForm({
     };
     if (paymentType === "expense_payment") {
       getOutstandingExpenses(vendorId || null, editing?.id).then((rows) => {
-        setOutstanding(rows.map((r) => ({ id: r.id, label: r.expenseNumber, date: r.expenseDate, outstanding: r.outstanding })));
+        setOutstanding(rows.map((r) => ({ id: r.id, label: r.expenseNumber, date: r.expenseDate, outstanding: r.outstanding, description: r.description?.trim() ?? "", category: r.category, payee: (r.supplier ?? r.payeeName ?? "").trim() })));
         seedOwn();
       });
     }
@@ -284,11 +289,15 @@ function PaymentForm({
   const allocatedTotal = allocations.reduce((s, a) => s + a.allocatedAmount, 0);
   const unallocated = Math.max(amountNum - allocatedTotal, 0);
 
+  // What is ticked stays in view while searching, so nothing being settled is ever out of sight.
+  const sought = expenseSearch.trim().toLowerCase();
+  const expensesShown = sought ? outstanding.filter((r) => r.id in allocated || [r.label, r.description, r.category, r.payee].some((t) => t.toLowerCase().includes(sought))) : outstanding;
+
   function toggleAllocation(row: OutstandingRow, checked: boolean) {
     // Several expenses can be settled by one payment: each ticked one takes what is left of the amount, up to what it owes, and the rest of what it owes stays
     // outstanding. With no amount typed yet, a ticked expense takes all it owes and the amount follows the total.
     const next = { ...allocated };
-    if (checked) next[row.id] = fmt(amountNum > 0 ? Math.min(row.outstanding, Math.max(amountNum - allocatedTotal, 0)) : row.outstanding);
+    if (checked) next[row.id] = fmt(amountNum > 0 && !amountAuto.current ? Math.min(row.outstanding, Math.max(amountNum - allocatedTotal, 0)) : row.outstanding);
     else delete next[row.id];
     setAllocated(next);
     if (amountNum === 0 || amountAuto.current) {
@@ -480,15 +489,16 @@ function PaymentForm({
     <div className="fixed inset-0 z-50 flex justify-center overflow-y-auto p-4">
       <div className="absolute inset-0 bg-[var(--bg-overlay)]" onClick={onCancel} />
 
-      {/* my-auto centres it when it fits and starts at the top when it is taller than the screen; the title and the buttons stay in view while the middle scrolls. */}
-      <div className="relative my-auto max-h-[calc(100vh-2rem)] w-full max-w-3xl space-y-4 overflow-y-auto rounded-[var(--radius-modal)] border border-line bg-surface p-5 shadow-[var(--shadow-modal)]">
-        <div className="sticky top-0 z-10 -mx-5 -mt-5 flex items-center justify-between border-b border-line bg-surface px-5 pb-3 pt-4">
+      {/* my-auto centres it when it fits and starts at the top when it is taller than the screen; only the middle scrolls, between the title and the buttons. */}
+      <div className="relative my-auto max-h-[calc(100vh-2rem)] flex w-full max-w-3xl flex-col rounded-[var(--radius-modal)] border border-line bg-surface shadow-[var(--shadow-modal)]">
+        <div className="flex shrink-0 items-center justify-between border-b border-line px-5 pb-3 pt-4">
           <h2 className="text-base font-semibold text-gray-900">{editing ? `Edit Payment ${editing.paymentNumber}` : `New Payment${fixedDirection ? ` — ${fixedDirection === "money_in" ? "Money In" : "Money Out"}` : ""}`}</h2>
           <button type="button" onClick={onCancel} aria-label="Close" className="text-gray-400 hover:text-gray-600">
             ✕
           </button>
         </div>
 
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
         {lockedRecon && (
           <div className="rounded-md border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]">
             This payment has been reconciled, so its date, amount and payment account are locked. You can still change the party, category, reference, cheque details, description and notes. Moving it to another party or category is recorded as a small entry, with your reason.
@@ -791,30 +801,50 @@ function PaymentForm({
 
             {outstanding.length === 0 && <p className="text-sm text-gray-400">No outstanding expenses found.</p>}
 
-            {outstanding.length > 0 && (
+            {outstanding.length > SEARCH_OVER && <SearchInput value={expenseSearch} onChange={setExpenseSearch} placeholder="Search number, description, category or payee" className="!max-w-none" />}
+            {outstanding.length > 0 && expensesShown.length === 0 && <p className="text-sm text-ink-2">No expenses match your search.</p>}
+
+            {expensesShown.length > 0 && (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className="w-full min-w-[520px] table-fixed text-sm">
+                  <colgroup>
+                    <col className="w-8" />
+                    <col className="w-28" />
+                    <col />
+                    <col className="w-28" />
+                    <col className="w-32" />
+                  </colgroup>
                   <thead className="text-left text-xs text-ink-2 [&_th]:whitespace-nowrap [&_th]:border-b [&_th]:border-line [&_th]:bg-app">
                     <tr>
                       <th className="px-2 py-1.5 text-xs"></th>
                       <th className="px-2 py-1.5 text-xs">No.</th>
-                      <th className="px-2 py-1.5 text-xs">Date</th>
+                      <th className="px-2 py-1.5 text-xs">Expense</th>
                       <th className="px-2 py-1.5 text-xs text-right">Outstanding</th>
                       <th className="px-2 py-1.5 text-xs text-right">Allocate</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {outstanding.map((row) => {
+                    {expensesShown.map((row) => {
                       const checked = row.id in allocated;
                       return (
-                        <tr key={row.id} className="border-b border-line transition-colors hover:bg-hover">
+                        <tr key={row.id} className={`border-b border-line transition-colors ${checked ? "bg-selected" : "hover:bg-hover"}`}>
                           <td className="px-2 py-1">
-                            <input type="checkbox" checked={checked} onChange={(e) => toggleAllocation(row, e.target.checked)} />
+                            <input type="checkbox" aria-label={`Settle ${row.label}`} checked={checked} onChange={(e) => toggleAllocation(row, e.target.checked)} />
                           </td>
-                          <td className="px-2 py-1 font-mono text-xs">{row.label}</td>
-                          <td className="px-2 py-1 text-gray-500"><D value={row.date} /></td>
-                          <td className="px-2 py-1 text-right">{fmt(row.outstanding)}</td>
-                          <td className="px-2 py-1">
+                          <td className="px-2 py-1.5">
+                            <span className="block font-mono text-xs text-ink">{row.label}</span>
+                            <span className="block text-xs text-ink-2">
+                              <D value={row.date} />
+                            </span>
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <span className="block truncate text-ink" title={row.description || row.category}>
+                              {row.description || row.category}
+                            </span>
+                            <span className="block truncate text-xs text-ink-2">{[row.description ? row.category : "No description", row.payee].filter(Boolean).join(" · ")}</span>
+                          </td>
+                          <td className="tnum px-2 py-1.5 text-right">{fmt(row.outstanding)}</td>
+                          <td className="px-2 py-1.5 text-right">
                             <AmountInput bare
                               type="number"
                               step="0.01"
@@ -826,7 +856,7 @@ function PaymentForm({
                                 setAllocated(next);
                                 if (amountAuto.current) setAmount(fmt(Object.values(next).reduce((s, v) => s + (parseFloat(v) || 0), 0)));
                               }}
-                              className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-24 text-right"
+                              className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full text-right"
                             />
                           </td>
                         </tr>
@@ -854,7 +884,9 @@ function PaymentForm({
           </section>
         )}
 
-        <div className="sticky bottom-0 z-10 -mx-5 -mb-5 flex items-center justify-end gap-3 border-t border-line bg-surface px-5 py-3">
+        </div>
+
+        <div className="flex shrink-0 items-center justify-end gap-3 border-t border-line px-5 py-3">
           <button type="button" onClick={onCancel} disabled={saving} className="rounded text-gray-500 hover:text-gray-700 text-sm px-2 py-1.5 disabled:opacity-50">
             Cancel
           </button>

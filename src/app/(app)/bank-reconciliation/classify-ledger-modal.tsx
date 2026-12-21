@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useProblem } from "@/components/problem-dialog";
-import { classifyUnmatchedLedgerLine, type UnmatchedLedgerRow } from "./actions";
+import { classifyUnmatchedLedgerLine } from "./actions";
+import type { UnmatchedLedgerRow } from "@/lib/banking/reconcile-page";
 
 import { D } from "@/components/calendar/date-text";
 const CLASSIFICATIONS: { value: Parameters<typeof classifyUnmatchedLedgerLine>[0]["classification"]; label: string }[] = [

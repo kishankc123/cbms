@@ -33,9 +33,9 @@ import { todayIso } from "@/lib/calendar";
 import { parseStatementFile } from "@/lib/banking/parse-statement";
 import { buildStatementTemplate } from "@/lib/banking/statement-template";
 import { guessColumnMapping, normalizeStatementRows, type ColumnMapping, type SkippedStatementRow } from "@/lib/banking/normalize-rows";
-import { findMatchCandidates, type MatchCandidate } from "@/lib/banking/matching";
+import { accountSuggestions, agreedOpeningBalance, loadReconciliationPage, unmatchedLedgerRows, unmatchedStatementLines } from "@/lib/banking/reconcile-page";
+import type { ReconcileView } from "@/lib/banking/reconcile-list";
 import { cashStatus } from "@/lib/ledger/cash-reconcile";
-import { expenseTexts, withExpenseText } from "@/lib/ledger/expense-text";
 import { reconcileMethodOf, type ReconcileMethod } from "@/lib/ledger/cash-reconcile-rules";
 import { setReconcileMethod } from "@/lib/ledger/reconcile-method";
 import { deleteStatementImport, listStatementImports } from "@/lib/banking/statement-imports";
@@ -626,232 +626,39 @@ export async function deleteStatementImportAction(input: { importId: string }) {
 
 // ---------- Reconciliation workspace ----------
 
-export type StatementLineRow = {
-  /** Flagged for review, and the note saying why. */
-  flagged: boolean;
-  flagNote: string | null;
-  id: string;
-  transactionDate: string;
-  description: string | null;
-  reference: string | null;
-  amount: number;
-  matchStatus: string;
-  matchId: string | null;
-};
-
-/** A ledger entry a confirmed match was made to, for showing beside the bank line. */
-export type MatchedEntry = { date: string; text: string; amount: number };
-
-export type UnmatchedLedgerRow = {
-  journalLineId: string;
-  journalEntryId: string;
-  entryDate: string;
-  memo: string | null;
-  referenceNumber: string | null;
-  description: string | null;
-  signedAmount: number;
-  classification: string | null;
-};
-
-export async function getReconciliationWorkspace(bankAccountId: string) {
-  const session = await requireTenantSession();
-  if (!can(session, "bank_reconciliation", "view")) throw new Error("Not permitted");
-
-  const [bankAccount] = await db
+async function bankToReconcile(tenantId: string, bankAccountId: string) {
+  const [bank] = await db
     .select()
     .from(bankAccounts)
-    .where(and(eq(bankAccounts.id, bankAccountId), eq(bankAccounts.tenantId, session.tenantId)))
+    .where(and(eq(bankAccounts.id, bankAccountId), eq(bankAccounts.tenantId, tenantId)))
     .limit(1);
-  if (!bankAccount) throw new Error("Bank account not found");
-
-  const statementLines = await db
-    .select()
-    .from(bankStatementLines)
-    .where(and(eq(bankStatementLines.tenantId, session.tenantId), eq(bankStatementLines.bankAccountId, bankAccountId)))
-    .orderBy(desc(bankStatementLines.transactionDate));
-
-  const matchedJournalLineIds = await db
-    .select({ id: bankReconciliationMatchJournalLines.journalLineId })
-    .from(bankReconciliationMatchJournalLines)
-    .innerJoin(bankReconciliationMatches, eq(bankReconciliationMatches.id, bankReconciliationMatchJournalLines.matchId))
-    .where(and(eq(bankReconciliationMatches.tenantId, session.tenantId), isNull(bankReconciliationMatches.unmatchedAt)));
-  const matchedSet = new Set(matchedJournalLineIds.map((r) => r.id));
-
-  // Excludes both a voided/edited-away entry (isReversed) and its own
-  // reversal entry (reversalOfId set) — a corrected-away transaction has
-  // nothing left to reconcile, on either side of the correction.
-  const ledgerRows = await db
-    .select({
-      journalLineId: journalLines.id,
-      journalEntryId: journalEntries.id,
-      entryDate: journalEntries.entryDate,
-      memo: journalEntries.memo,
-      sourceType: journalEntries.sourceType,
-      sourceId: journalEntries.sourceId,
-      referenceNumber: journalEntries.referenceNumber,
-      description: journalLines.description,
-      debitAmount: journalLines.debitAmount,
-      creditAmount: journalLines.creditAmount,
-    })
-    .from(journalLines)
-    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.journalEntryId))
-    .where(
-      and(
-        eq(journalEntries.tenantId, session.tenantId),
-        eq(journalLines.accountId, bankAccount.chartOfAccountsLink),
-        eq(journalEntries.isReversed, false),
-        isNull(journalEntries.reversalOfId)
-      )
-    )
-    .orderBy(desc(journalEntries.entryDate));
-
-  // The account's actual balance sums every posting including reversed
-  // entries and their reversals — those cancel out by construction, so
-  // filtering by isReversed here (asymmetrically excluding an original
-  // while keeping its reversal) would leave a phantom balance behind.
-  const allLines = await db
-    .select({ debitAmount: journalLines.debitAmount, creditAmount: journalLines.creditAmount })
-    .from(journalLines)
-    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.journalEntryId))
-    .where(and(eq(journalEntries.tenantId, session.tenantId), eq(journalLines.accountId, bankAccount.chartOfAccountsLink)));
-
-  const classifications = await db
-    .select()
-    .from(unmatchedLedgerClassifications)
-    .where(and(eq(unmatchedLedgerClassifications.tenantId, session.tenantId), eq(unmatchedLedgerClassifications.bankAccountId, bankAccountId)));
-  const classificationByLine = new Map(classifications.map((c) => [c.journalLineId, c.classification]));
-
-  // An expense (or the payment of one) is shown with what it was for, not only its number.
-  const spent = await expenseTexts(session.tenantId, ledgerRows.map((r) => ({ entryId: r.journalEntryId, sourceType: r.sourceType, sourceId: r.sourceId })));
-  const unmatchedLedger: UnmatchedLedgerRow[] = ledgerRows
-    .filter((r) => !matchedSet.has(r.journalLineId))
-    .map((r) => ({
-      journalLineId: r.journalLineId,
-      journalEntryId: r.journalEntryId,
-      entryDate: r.entryDate,
-      memo: withExpenseText(r.memo, spent.get(r.journalEntryId)),
-      referenceNumber: r.referenceNumber,
-      description: r.description,
-      signedAmount: round2(Number(r.debitAmount) - Number(r.creditAmount)),
-      classification: classificationByLine.get(r.journalLineId) ?? null,
-    }));
-
-  const matchLinesForStatement = await db
-    .select({ statementLineId: bankReconciliationMatchLines.statementLineId, matchId: bankReconciliationMatchLines.matchId })
-    .from(bankReconciliationMatchLines)
-    .where(
-      inArray(
-        bankReconciliationMatchLines.statementLineId,
-        statementLines.length > 0 ? statementLines.map((l) => l.id) : ["00000000-0000-0000-0000-000000000000"]
-      )
-    );
-  const matchIdByStatementLine = new Map(matchLinesForStatement.map((r) => [r.statementLineId, r.matchId]));
-
-  // What each confirmed match was made to, so the list can show the book entry beside the bank line.
-  const matchIds = [...new Set(matchLinesForStatement.map((r) => r.matchId))];
-  const matchedEntryRows = matchIds.length
-    ? await db
-        .select({
-          matchId: bankReconciliationMatchJournalLines.matchId,
-          date: journalEntries.entryDate,
-          memo: journalEntries.memo,
-          journalEntryId: journalEntries.id,
-          sourceType: journalEntries.sourceType,
-          sourceId: journalEntries.sourceId,
-          description: journalLines.description,
-          reference: journalEntries.referenceNumber,
-          debit: journalLines.debitAmount,
-          credit: journalLines.creditAmount,
-        })
-        .from(bankReconciliationMatchJournalLines)
-        .innerJoin(journalLines, eq(journalLines.id, bankReconciliationMatchJournalLines.journalLineId))
-        .innerJoin(journalEntries, eq(journalEntries.id, journalLines.journalEntryId))
-        .where(and(eq(journalEntries.tenantId, session.tenantId), inArray(bankReconciliationMatchJournalLines.matchId, matchIds)))
-    : [];
-  const matches: Record<string, MatchedEntry[]> = {};
-  const matchedSpent = await expenseTexts(session.tenantId, matchedEntryRows.map((r) => ({ entryId: r.journalEntryId, sourceType: r.sourceType, sourceId: r.sourceId })));
-  for (const r of matchedEntryRows) (matches[r.matchId] ??= []).push({ date: r.date, text: withExpenseText(r.memo || r.description || r.reference || "Ledger entry", matchedSpent.get(r.journalEntryId)), amount: round2(Number(r.debit) - Number(r.credit)) });
-
-  const statementRows: StatementLineRow[] = statementLines.map((l) => ({
-    id: l.id,
-    transactionDate: l.transactionDate,
-    description: l.description,
-    reference: l.reference,
-    amount: Number(l.amount),
-    matchStatus: l.matchStatus,
-    flagged: l.flaggedAt !== null,
-    flagNote: l.flagNote,
-    matchId: matchIdByStatementLine.get(l.id) ?? null,
-  }));
-
-  // The opening balance is posted to the ledger, so the ledger balance is just what the ledger holds.
-  const ledgerBalance = round2(allLines.reduce((s, r) => s + Number(r.debitAmount) - Number(r.creditAmount), 0));
-  const statementBalance = round2(Number(bankAccount.openingBalance) + statementLines.reduce((s, l) => s + Number(l.amount), 0));
-  const matchedAmount = round2(statementLines.filter((l) => l.matchStatus === "matched").reduce((s, l) => s + Number(l.amount), 0));
-  const unmatchedBankAmount = round2(statementLines.filter((l) => l.matchStatus !== "matched").reduce((s, l) => s + Number(l.amount), 0));
-
-  const activeReconciliation = await db
-    .select()
-    .from(bankReconciliations)
-    .where(and(eq(bankReconciliations.tenantId, session.tenantId), eq(bankReconciliations.bankAccountId, bankAccountId)))
-    .orderBy(desc(bankReconciliations.createdAt))
-    .limit(1);
-
-  return {
-    bankAccount: {
-      id: bankAccount.id,
-      bankName: bankAccount.bankName,
-      accountName: bankAccount.accountName,
-      accountNumber: bankAccount.accountNumber,
-      chartOfAccountsLink: bankAccount.chartOfAccountsLink,
-    },
-    statementLines: statementRows,
-    matches,
-    unmatchedLedger,
-    statementBalance,
-    ledgerBalance,
-    matchedAmount,
-    unmatchedBankAmount,
-    difference: round2(statementBalance - ledgerBalance),
-    latestReconciliation: activeReconciliation[0] ?? null,
-  };
+  if (!bank) throw new Error("Bank account not found");
+  return bank;
 }
 
-// Computes the top match candidate for every unmatched statement line on a
-// bank account in one call, so the Suggested Matches tab doesn't need one
-// round-trip per row.
-export async function getSuggestedMatchesForAccount(bankAccountId: string): Promise<Record<string, MatchCandidate>> {
+/** The screen for one bank account: its balances and counts, past reconciliations, and one page of bank lines with what each could be matched to. */
+export async function getReconciliationPage(bankAccountId: string, view: ReconcileView) {
   const session = await requireTenantSession();
   if (!can(session, "bank_reconciliation", "view")) throw new Error("Not permitted");
-  const [bankAccount] = await db
-    .select()
-    .from(bankAccounts)
-    .where(and(eq(bankAccounts.id, bankAccountId), eq(bankAccounts.tenantId, session.tenantId)))
-    .limit(1);
-  if (!bankAccount) throw new Error("Bank account not found");
+  const bank = await bankToReconcile(session.tenantId, bankAccountId);
+  return loadReconciliationPage(session.tenantId, bank, view);
+}
 
-  const unmatchedLines = await db
-    .select()
-    .from(bankStatementLines)
-    .where(
-      and(
-        eq(bankStatementLines.tenantId, session.tenantId),
-        eq(bankStatementLines.bankAccountId, bankAccountId),
-        eq(bankStatementLines.matchStatus, "unmatched")
-      )
-    );
+/** Every book entry not yet matched, for picking one by hand. Read only when that window opens. */
+export async function getUnmatchedLedger(bankAccountId: string) {
+  const session = await requireTenantSession();
+  if (!can(session, "bank_reconciliation", "view")) throw new Error("Not permitted");
+  const bank = await bankToReconcile(session.tenantId, bankAccountId);
+  return unmatchedLedgerRows(session.tenantId, bank);
+}
 
-  const result: Record<string, MatchCandidate> = {};
-  for (const line of unmatchedLines) {
-    const candidates = await findMatchCandidates(session.tenantId, bankAccount.chartOfAccountsLink, {
-      transactionDate: line.transactionDate,
-      amount: Number(line.amount),
-      description: line.description ?? "",
-      reference: line.reference ?? "",
-    });
-    if (candidates.length > 0) result[line.id] = candidates[0];
-  }
-  return result;
+/** Both sides of what is not yet matched (what the difference between the bank and the books is made of), and the opening balance both start from. */
+export async function getDifferenceLists(bankAccountId: string) {
+  const session = await requireTenantSession();
+  if (!can(session, "bank_reconciliation", "view")) throw new Error("Not permitted");
+  const bank = await bankToReconcile(session.tenantId, bankAccountId);
+  const [unmatchedBank, unmatchedLedger, openingBalance] = await Promise.all([unmatchedStatementLines(session.tenantId, bank.id), unmatchedLedgerRows(session.tenantId, bank), agreedOpeningBalance(session.tenantId, bank)]);
+  return { unmatchedBank, unmatchedLedger, openingBalance };
 }
 
 /**
@@ -862,46 +669,20 @@ export async function getSuggestedMatchesForAccount(bankAccountId: string): Prom
 export async function confirmExactMatches(bankAccountId: string): Promise<{ confirmed: number; skipped: number }> {
   const session = await requireTenantSession();
   if (!can(session, "bank_reconciliation", "edit")) throw new Error("Not permitted");
-  const suggestions = await getSuggestedMatchesForAccount(bankAccountId);
-  const used = new Set<string>();
+  const bank = await bankToReconcile(session.tenantId, bankAccountId);
+  const suggestions = await accountSuggestions(session.tenantId, bank);
   let confirmed = 0;
   let skipped = 0;
-  for (const [statementLineId, c] of Object.entries(suggestions)) {
+  for (const [statementLineId, c] of suggestions) {
     if (c.tier !== "exact") continue;
-    if (used.has(c.journalLineId)) {
-      skipped++;
-      continue;
-    }
     try {
       await confirmMatch({ bankAccountId, statementLineIds: [statementLineId], journalLineIds: [c.journalLineId], matchType: "exact", confidence: c.score });
-      used.add(c.journalLineId);
       confirmed++;
     } catch {
       skipped++;
     }
   }
   return { confirmed, skipped };
-}
-
-export async function getSuggestedMatchesForLine(statementLineId: string): Promise<MatchCandidate[]> {
-  const session = await requireTenantSession();
-  if (!can(session, "bank_reconciliation", "view")) throw new Error("Not permitted");
-  const [line] = await db
-    .select()
-    .from(bankStatementLines)
-    .where(and(eq(bankStatementLines.id, statementLineId), eq(bankStatementLines.tenantId, session.tenantId)))
-    .limit(1);
-  if (!line) throw new Error("Statement line not found");
-
-  const [bankAccount] = await db.select().from(bankAccounts).where(and(eq(bankAccounts.id, line.bankAccountId), eq(bankAccounts.tenantId, session.tenantId))).limit(1);
-  if (!bankAccount) throw new Error("Bank account not found");
-
-  return findMatchCandidates(session.tenantId, bankAccount.chartOfAccountsLink, {
-    transactionDate: line.transactionDate,
-    amount: Number(line.amount),
-    description: line.description ?? "",
-    reference: line.reference ?? "",
-  });
 }
 
 // Confirms a match between one-or-more statement lines and one-or-more

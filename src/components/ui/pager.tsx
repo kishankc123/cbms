@@ -8,7 +8,7 @@ import { PAGE_SIZES, PAGE_SIZE_COOKIE, pageCount, pageNumbers } from "@/lib/pagi
 
 const CELL = "flex h-7 min-w-7 items-center justify-center rounded-md px-1.5 text-xs tnum transition-colors";
 
-export function Pager({ page, size, total, one, many, suffix = "", onPage, onSize }: { page: number; size: number; total: number; /** "invoice" / "invoices" */ one: string; many: string; /** Said after the count: "in Mangsir". */ suffix?: string; onPage: (page: number) => void; onSize: (size: number) => void }) {
+export function Pager({ page, size, total, one, many, suffix = "", sizes = PAGE_SIZES, remember = true, onPage, onSize }: { page: number; size: number; total: number; /** "invoice" / "invoices" */ one: string; many: string; /** Said after the count: "in Mangsir". */ suffix?: string; /** The numbers of rows on offer. */ sizes?: readonly number[]; /** Off for a screen that keeps its own number of rows. */ remember?: boolean; onPage: (page: number) => void; onSize: (size: number) => void }) {
   if (total === 0) return null;
   const pages = pageCount(total, size);
   const first = (page - 1) * size + 1;
@@ -50,12 +50,12 @@ export function Pager({ page, size, total, one, many, suffix = "", onPage, onSiz
         <select
           value={size}
           onChange={(e) => {
-            document.cookie = `${PAGE_SIZE_COOKIE}=${e.target.value}; path=/; max-age=31536000; samesite=lax`;
+            if (remember) document.cookie = `${PAGE_SIZE_COOKIE}=${e.target.value}; path=/; max-age=31536000; samesite=lax`;
             onSize(Number(e.target.value));
           }}
           className="h-7 rounded-md border border-line-strong bg-surface px-1.5 text-xs text-ink focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
         >
-          {PAGE_SIZES.map((s) => (
+          {sizes.map((s) => (
             <option key={s} value={s}>
               {s}
             </option>

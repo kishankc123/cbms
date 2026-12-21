@@ -11,6 +11,12 @@ import {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/**
+ * Whether an entry is the one posted from this bank account's own Opening balance field. The statement balance starts from the same figure,
+ * so it is on both sides already and no bank line will ever stand for it: it is not something still to be matched.
+ */
+export const isOwnOpening = (entry: { sourceType: string; sourceId: string | null }, bankAccountId: string) => entry.sourceType === "opening_balance" && entry.sourceId === bankAccountId;
+
 export type ReconciliationAssessment = {
   statementBalance: number;
   ledgerBalance: number;
@@ -43,6 +49,8 @@ export async function assessReconciliation(
       id: journalLines.id,
       date: journalEntries.entryDate,
       memo: journalEntries.memo,
+      sourceType: journalEntries.sourceType,
+      sourceId: journalEntries.sourceId,
       debit: journalLines.debitAmount,
       credit: journalLines.creditAmount,
       reversed: journalEntries.isReversed,
@@ -78,7 +86,7 @@ export async function assessReconciliation(
     .filter((l) => l.matchStatus !== "matched" && l.matchStatus !== "ignored")
     .map((l) => ({ id: l.id, date: l.transactionDate, description: l.description, amount: Number(l.amount) }));
   const unmatchedLedger = ledger
-    .filter((l) => !l.reversed && !l.isReversal && !matched.has(l.id))
+    .filter((l) => !l.reversed && !l.isReversal && !matched.has(l.id) && !isOwnOpening(l, bank.id))
     .map((l) => ({ journalLineId: l.id, date: l.date, memo: l.memo, amount: round2(Number(l.debit) - Number(l.credit)), classification: classes.get(l.id) ?? null }));
 
   const bankUnmatchedSum = round2(unmatchedBank.reduce((s, l) => s + l.amount, 0));
