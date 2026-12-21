@@ -39,7 +39,7 @@ export function DifferencePanel({
   onClassify: (line: UnmatchedLedgerRow) => void;
   onClose: () => void;
 }) {
-  const [lists, setLists] = useState<{ unmatchedBank: StatementLineRow[]; unmatchedLedger: UnmatchedLedgerRow[] } | null>(null);
+  const [lists, setLists] = useState<{ unmatchedBank: StatementLineRow[]; unmatchedLedger: UnmatchedLedgerRow[]; openingBalance: number | null } | null>(null);
   const [failed, setFailed] = useState(false);
   const [bankShown, setBankShown] = useState(STEP);
   const [ledgerShown, setLedgerShown] = useState(STEP);
@@ -129,6 +129,13 @@ export function DifferencePanel({
               <ShowMore shown={ledgerShown} total={unmatchedLedger.length} onMore={() => setLedgerShown(ledgerShown + STEP)} />
               {unmatchedLedger.length > 0 && <p className="text-xs text-[var(--text-secondary)]">Explain each one (an outstanding cheque, a deposit in transit and so on) so the period can be marked reconciled.</p>}
             </section>
+
+            {lists.openingBalance !== null && (
+              <p className="flex items-center justify-between gap-3 rounded border border-[var(--card-border)] px-3 py-1.5 text-sm text-[var(--text-secondary)]">
+                Opening balance, already counted on both sides
+                <span className="tabular-nums">{fmt(lists.openingBalance)}</span>
+              </p>
+            )}
 
             <p className={`rounded px-3 py-2 text-sm ${Math.abs(unexplained) < 0.05 ? "bg-[var(--status-success-bg)] text-[var(--status-success-text)]" : "bg-[var(--status-action-bg)] text-[var(--status-action-text)]"}`}>
               {Math.abs(unexplained) < 0.05 ? "These two lists explain the whole difference." : `After these two lists, ${fmt(unexplained)} is still unexplained. Check the opening balance and the statement dates.`}

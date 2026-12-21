@@ -470,11 +470,11 @@ describe("the list a page at a time", () => {
     // the balances are the whole account's, whatever is being looked at
     expect([two.statementBalance, two.ledgerBalance]).toEqual([one.statementBalance, one.ledgerBalance]);
 
-    // the two sides not yet matched explain the difference, but for the 6,000 opening balance: it is an entry in the books and never a bank line
+    // the two sides not yet matched explain the whole difference
     const lists = await A.getDifferenceLists(bankId);
     expect(lists.unmatchedBank).toHaveLength(one.counts.all);
     const gap = lists.unmatchedBank.reduce((s, l) => s + l.amount, 0) - lists.unmatchedLedger.reduce((s, l) => s + l.signedAmount, 0);
-    expect(gap).toBeCloseTo(one.difference - 6000, 2);
+    expect(gap).toBeCloseTo(one.difference, 2);
     expect((await A.getUnmatchedLedger(bankId)).length).toBe(lists.unmatchedLedger.length);
   }, 200_000);
 

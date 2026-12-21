@@ -33,7 +33,7 @@ import { todayIso } from "@/lib/calendar";
 import { parseStatementFile } from "@/lib/banking/parse-statement";
 import { buildStatementTemplate } from "@/lib/banking/statement-template";
 import { guessColumnMapping, normalizeStatementRows, type ColumnMapping, type SkippedStatementRow } from "@/lib/banking/normalize-rows";
-import { accountSuggestions, loadReconciliationPage, unmatchedLedgerRows, unmatchedStatementLines } from "@/lib/banking/reconcile-page";
+import { accountSuggestions, agreedOpeningBalance, loadReconciliationPage, unmatchedLedgerRows, unmatchedStatementLines } from "@/lib/banking/reconcile-page";
 import type { ReconcileView } from "@/lib/banking/reconcile-list";
 import { cashStatus } from "@/lib/ledger/cash-reconcile";
 import { reconcileMethodOf, type ReconcileMethod } from "@/lib/ledger/cash-reconcile-rules";
@@ -652,13 +652,13 @@ export async function getUnmatchedLedger(bankAccountId: string) {
   return unmatchedLedgerRows(session.tenantId, bank);
 }
 
-/** Both sides of what is not yet matched: what the difference between the bank and the books is made of. */
+/** Both sides of what is not yet matched (what the difference between the bank and the books is made of), and the opening balance both start from. */
 export async function getDifferenceLists(bankAccountId: string) {
   const session = await requireTenantSession();
   if (!can(session, "bank_reconciliation", "view")) throw new Error("Not permitted");
   const bank = await bankToReconcile(session.tenantId, bankAccountId);
-  const [unmatchedBank, unmatchedLedger] = await Promise.all([unmatchedStatementLines(session.tenantId, bank.id), unmatchedLedgerRows(session.tenantId, bank)]);
-  return { unmatchedBank, unmatchedLedger };
+  const [unmatchedBank, unmatchedLedger, openingBalance] = await Promise.all([unmatchedStatementLines(session.tenantId, bank.id), unmatchedLedgerRows(session.tenantId, bank), agreedOpeningBalance(session.tenantId, bank)]);
+  return { unmatchedBank, unmatchedLedger, openingBalance };
 }
 
 /**

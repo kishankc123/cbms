@@ -14,6 +14,7 @@ import {
 import { chequeCandidatesForLines } from "@/lib/cheques/reconcile";
 import type { ChequeCandidate } from "@/lib/cheques/reconcile-rules";
 import { expenseTexts, withExpenseText } from "@/lib/ledger/expense-text";
+import { isOwnOpening } from "./assess";
 import { suggestCombinations, suggestMatches, type Suggestion } from "./matching";
 import { compareLines, lineMatchesSearch, pageOf, reconcileSizeOf, reconcileSortOf, type LineState, type ReconcileView } from "./reconcile-list";
 
@@ -94,7 +95,7 @@ async function matchedStatementLines(tenantId: string, bankId: string, flaggedOn
 }
 
 // Leaves out both a voided entry (isReversed) and the entry that reversed it (reversalOfId): a corrected-away transaction has nothing
-// left to reconcile, on either side of the correction.
+// left to reconcile, on either side of the correction. The account's own opening balance is left out too: it is on both sides already.
 async function unmatchedEntries(tenantId: string, bank: Bank) {
   const rows = await db
     .select({
@@ -127,7 +128,7 @@ async function unmatchedEntries(tenantId: string, bank: Bank) {
       )
     )
     .orderBy(desc(journalEntries.entryDate));
-  return rows.map(({ debit, credit, ...r }) => ({ ...r, amount: round2(Number(debit) - Number(credit)) }));
+  return rows.filter((r) => !isOwnOpening(r, bank.id)).map(({ debit, credit, ...r }) => ({ ...r, amount: round2(Number(debit) - Number(credit)) }));
 }
 type Entry = Awaited<ReturnType<typeof unmatchedEntries>>[number];
 
@@ -155,6 +156,26 @@ export async function unmatchedLedgerRows(tenantId: string, bank: Bank): Promise
     signedAmount: e.amount,
     classification: reasonOf.get(e.journalLineId) ?? null,
   }));
+}
+
+/** The opening balance both sides start from, or null when there is none or the entry in the books is not the figure on the account. */
+export async function agreedOpeningBalance(tenantId: string, bank: Bank): Promise<number | null> {
+  const [books] = await db
+    .select({ net: sql<string>`coalesce(sum(${journalLines.debitAmount} - ${journalLines.creditAmount}), 0)` })
+    .from(journalLines)
+    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.journalEntryId))
+    .where(
+      and(
+        eq(journalEntries.tenantId, tenantId),
+        eq(journalLines.accountId, bank.chartOfAccountsLink),
+        eq(journalEntries.sourceType, "opening_balance"),
+        eq(journalEntries.sourceId, bank.id),
+        eq(journalEntries.isReversed, false),
+        isNull(journalEntries.reversalOfId)
+      )
+    );
+  const opening = round2(Number(bank.openingBalance));
+  return opening !== 0 && round2(Number(books.net)) === opening ? opening : null;
 }
 
 const toMatch = (l: StatementLineRow) => ({ id: l.id, date: l.transactionDate, amount: l.amount, description: l.description ?? "", reference: l.reference ?? "" });
