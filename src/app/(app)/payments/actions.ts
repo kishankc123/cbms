@@ -87,8 +87,10 @@ export async function getOutstandingExpenses(vendorId?: string | null, forPaymen
   if (vendorId) conditions.push(eq(expenses.vendorId, vendorId));
 
   const rows = await db
-    .select({ id: expenses.id, expenseNumber: expenses.expenseNumber, expenseDate: expenses.expenseDate, amountPayable: expenses.amountPayable, amountPaid: expenses.amountPaid, description: expenses.description })
+    .select({ id: expenses.id, expenseNumber: expenses.expenseNumber, expenseDate: expenses.expenseDate, amountPayable: expenses.amountPayable, amountPaid: expenses.amountPaid, description: expenses.description, category: accounts.name, supplier: vendors.name, payeeName: expenses.payeeName })
     .from(expenses)
+    .innerJoin(accounts, eq(accounts.id, expenses.categoryAccountId))
+    .leftJoin(vendors, eq(vendors.id, expenses.vendorId))
     .where(and(...conditions))
     .orderBy(asc(expenses.expenseDate));
 
