@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ReportFilter } from "@/components/calendar/report-filter";
@@ -10,7 +11,7 @@ import { EntryPopup } from "@/components/ledger/entry-popup";
 import { ReversalTags, ReversedToggle } from "@/components/ledger/reversal-ui";
 import { ShowMoreRow, useLedgerLines, type LedgerPage } from "../use-ledger-lines";
 
-type Account = { id: string; code: string; name: string; subCategory: string | null };
+type Account = { id: string; code: string; name: string; group: string | null };
 type Line = {
   entryId: string;
   isReversed: boolean;
@@ -85,7 +86,7 @@ export function LedgerView({
     URL.revokeObjectURL(url);
   }
 
-  const cashBank = accounts.filter(isCashOrBank);
+  const cashBank = accounts.filter(isCashOrBank).map((a) => ({ ...a, group: "Cash & Bank" }));
   const other = accounts.filter((a) => !isCashOrBank(a));
   const cols = dateColumnCount(mode);
 
@@ -94,25 +95,7 @@ export function LedgerView({
       <ReportFilter from={from} to={to} fiscal={fiscal}>
         <div>
           <label className="block text-xs text-gray-500 mb-1">Account</label>
-          <select value={accountId ?? ""} onChange={(e) => pickAccount(e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 min-w-56">
-            <option value="">Select an account…</option>
-            {cashBank.length > 0 && (
-              <optgroup label="Cash & Bank">
-                {cashBank.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.code} — {a.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-            <optgroup label="All accounts">
-              {other.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.code} — {a.name}
-                </option>
-              ))}
-            </optgroup>
-          </select>
+          <SearchSelect aria-label="Account" value={accountId ?? ""} options={[...cashBank, ...other]} placeholder="Select an account…" onChange={pickAccount} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-72" />
         </div>
         <DateDisplayControl value={mode} onChange={setMode} />
       </ReportFilter>

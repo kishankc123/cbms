@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { BankLogo } from "@/components/bank-logo";
@@ -151,14 +152,7 @@ export function BankAccountFormModal({ ledgerOptions, options, initial, onClose 
             {initial ? (
               <Input disabled value={initial.ledgerLabel} />
             ) : (
-              <Select data-field="ledger" value={f.chartOfAccountsLink} onChange={(e) => set({ chartOfAccountsLink: e.target.value })}>
-                <option value="">Create a new account under Bank (recommended)</option>
-                {ledgerOptions.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.code} — {a.name}
-                  </option>
-                ))}
-              </Select>
+              <SearchSelect data-field="ledger" value={f.chartOfAccountsLink} options={ledgerOptions} blank="Create a new account under Bank (recommended)" onChange={(id) => set({ chartOfAccountsLink: id })} />
             )}
           </Field>
         </div>

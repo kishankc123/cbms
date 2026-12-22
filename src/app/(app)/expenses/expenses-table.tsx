@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Download, Plus, Receipt } from "lucide-react";
@@ -181,14 +182,7 @@ export function ExpensesTable({
           <span className="text-xs text-ink-2">To</span>
           <DatePicker value={q.to} onChange={(to) => show({ to })} className={`${controlClass} w-40`} />
         </div>
-        <Select aria-label="Category" value={q.pickId} onChange={(e) => show({ pickId: e.target.value })} className="w-44">
-          <option value="">All categories</option>
-          {categoryAccounts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.code} — {a.name}
-            </option>
-          ))}
-        </Select>
+        <SearchSelect aria-label="Category" value={q.pickId} options={categoryAccounts} blank="All categories" onChange={(pickId) => show({ pickId })} className={`${controlClass} w-44`} />
         <Select aria-label="Status" value={q.state} onChange={(e) => show({ state: e.target.value as Query["state"] })} className="w-36">
           {STATUS_OPTIONS.map((s) => (
             <option key={s.value} value={s.value}>

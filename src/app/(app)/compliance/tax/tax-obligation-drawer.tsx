@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { PaymentModeSelect } from "@/components/payment-mode-select";
 import { methodForMode } from "@/lib/payment-mode-rules";
 import { useCallback, useEffect, useState } from "react";
@@ -519,14 +520,7 @@ function ChargePanel({
         </div>
         <div className="col-span-2">
           <label className="block text-xs text-gray-500 mb-1">Charge to expense account</label>
-          <select className={input} value={expenseAccountId} onChange={(e) => setExpenseAccountId(e.target.value)}>
-            <option value="">Tax Fines & Penalties (default)</option>
-            {options.expense.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.code} — {a.name}
-              </option>
-            ))}
-          </select>
+          <SearchSelect aria-label="Charge to expense account" className={input} value={expenseAccountId} options={options.expense} blank="Tax Fines & Penalties (default)" onChange={setExpenseAccountId} />
         </div>
         <div className="col-span-2">
           <label className="block text-xs text-gray-500 mb-1">Description</label>

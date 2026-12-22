@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { DatePicker } from "@/components/calendar/date-picker";
@@ -279,14 +280,7 @@ export function RecurringExpenseFormModal({
             </div>
             <div>
               <label className={labelClass}>Expense Account</label>
-              <select data-field="account" required value={expenseAccountId} onChange={(e) => setExpenseAccountId(e.target.value)} className={inputClass}>
-                <option value="">Select account</option>
-                {categoryAccounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.code} — {a.name}
-                  </option>
-                ))}
-              </select>
+              <SearchSelect data-field="account" aria-label="Expense Account" required value={expenseAccountId} options={categoryAccounts} placeholder="Select account" onChange={setExpenseAccountId} className={inputClass} />
             </div>
             <div>
               <label className={labelClass}>Amount</label>

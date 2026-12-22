@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { getLedgerOptions, getPaymentModeOptions } from "@/app/(app)/payment-mode-actions";
 import { AmountInput } from "@/components/ui/amount-input";
@@ -30,27 +31,8 @@ export function useLedgerOptions(): LedgerOption[] {
  * bank: no cash or bank moves, the amount is recorded against that account in the Chart of Accounts.
  */
 export function LedgerSelect({ value, onChange, accounts, className, disabled }: { value: string; onChange: (accountId: string) => void; accounts: LedgerOption[]; className?: string; disabled?: boolean }) {
-  const groups = [...new Set(accounts.map((a) => a.group ?? ""))];
   return (
-    <select
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      disabled={disabled}
-      className={className}
-    >
-      <option value="">Select ledger account</option>
-      {groups.map((g) => (
-        <optgroup key={g} label={g || "Ledger account"}>
-          {accounts
-            .filter((a) => (a.group ?? "") === g)
-            .map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.code} — {a.name}
-              </option>
-            ))}
-        </optgroup>
-      ))}
-    </select>
+    <SearchSelect value={value} onChange={onChange} disabled={disabled} className={className} options={accounts.map((a) => ({ id: a.id, code: a.code, name: a.name, group: a.group || "Ledger account" }))} placeholder="Select ledger account" />
   );
 }
 
@@ -146,39 +128,22 @@ export function PaymentModeSelect({ value, onChange, className, ledger = false, 
   }, [options, value.accountId, value.modeId]);
   const viaLedger = !modeId && accounts.some((a) => a.id === value.accountId);
   const selected = viaLedger ? `|${value.accountId}` : value.accountId && modeId ? `${modeId}|${value.accountId}` : "";
-  const groups = [...new Set(accounts.map((a) => a.group ?? ""))];
 
   return (
-    <select
+    <SearchSelect
       value={selected}
-      onChange={(e) => {
-        const [m, a] = e.target.value.split("|");
+      onChange={(id) => {
+        const [m, a] = id.split("|");
         onChange({ modeId: m ?? "", accountId: a ?? "", modeName: options?.find((o) => o.id === m)?.name });
       }}
       disabled={disabled}
       className={className}
-    >
-      <option value="">{options === null ? "Loading..." : options.length === 0 ? "No payment modes set up" : "Select mode"}</option>
-      {(options ?? []).map((m) => (
-        <optgroup key={m.id} label={m.name}>
-          {m.accounts.map((a) => (
-            <option key={a.id} value={`${m.id}|${a.id}`}>
-              {a.code} — {a.name}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-      {groups.map((g) => (
-        <optgroup key={g} label={g ? `Ledger account: ${g}` : "Ledger account"}>
-          {accounts
-            .filter((a) => (a.group ?? "") === g)
-            .map((a) => (
-              <option key={a.id} value={`|${a.id}`}>
-                {a.code} — {a.name}
-              </option>
-            ))}
-        </optgroup>
-      ))}
-    </select>
+      placeholder={options === null ? "Loading..." : options.length === 0 ? "No payment modes set up" : "Select mode"}
+      emptyText={options === null ? "Loading..." : "No payment modes set up"}
+      options={[
+        ...(options ?? []).flatMap((m) => m.accounts.map((a) => ({ id: `${m.id}|${a.id}`, code: a.code, name: a.name, group: m.name }))),
+        ...accounts.map((a) => ({ id: `|${a.id}`, code: a.code, name: a.name, group: a.group ? `Ledger account: ${a.group}` : "Ledger account" })),
+      ]}
+    />
   );
 }

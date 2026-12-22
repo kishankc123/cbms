@@ -5,7 +5,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { EntriesList } from "./entries-list";
 import { JournalEntryForm } from "./journal-entry-form";
 
-type Account = { id: string; code: string; name: string; category?: string };
+type Account = { id: string; code: string; name: string; category?: string; group: string | null };
 
 /** Journal Entries as two screens to switch between: the entries already made, and a new one. */
 export function JournalTabs({ allAccounts, activeAccounts, nextVoucher, period, canCreate, canReverse }: { allAccounts: Account[]; activeAccounts: Account[]; nextVoucher: string; period: { from: string; to: string; label: string }; canCreate: boolean; canReverse: boolean }) {

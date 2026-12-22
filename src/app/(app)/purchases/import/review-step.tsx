@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { PaymentModeSelect } from "@/components/payment-mode-select";
 import { useMemo, useState } from "react";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -342,27 +343,18 @@ function CategoryGroups({ review, categoryDecisions: decisions, onCategoryDecisi
                 {g.suggestion ? ` · looks like ${g.suggestion.name} (${Math.round(g.suggestion.score * 100)}%)` : ""}
               </p>
             </div>
-            <select
+            <SearchSelect
+              aria-label={`What to do with ${g.text}`}
               className={`${field} w-64`}
               value={valueOf(g.key)}
-              onChange={(e) => {
-                const v = e.target.value;
-                set(g.key, v === "" ? undefined : v === "skip" ? { action: "skip" } : { action: "existing", categoryId: v });
-              }}
-            >
-              <option value="">Decide…</option>
-              <option value="skip">Skip these rows</option>
-              {g.suggestion && <option value={g.suggestion.categoryId}>Use {g.suggestion.name}</option>}
-              <optgroup label="Use a category">
-                {categories
-                  .filter((c) => c.id !== g.suggestion?.categoryId)
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-              </optgroup>
-            </select>
+              placeholder="Decide…"
+              options={[
+                { id: "skip", name: "Skip these rows" },
+                ...(g.suggestion ? [{ id: g.suggestion.categoryId, name: `Use ${g.suggestion.name}` }] : []),
+                ...categories.filter((c) => c.id !== g.suggestion?.categoryId).map((c) => ({ id: c.id, name: c.name, group: "Use a category" })),
+              ]}
+              onChange={(v) => set(g.key, v === "" ? undefined : v === "skip" ? { action: "skip" } : { action: "existing", categoryId: v })}
+            />
           </li>
         ))}
       </ul>

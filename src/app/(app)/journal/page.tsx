@@ -1,6 +1,7 @@
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { accounts } from "@/db/schema";
+import { withAccountGroups } from "@/lib/search-options";
 import { requireTenantSession, can } from "@/lib/session";
 import { peekNextVoucher } from "@/lib/ledger/voucher";
 import { isoFromYmd, todayIso, ymdOf } from "@/lib/calendar";
@@ -26,7 +27,7 @@ export default async function JournalPage() {
 
   const [accountList, nextVoucher] = await Promise.all([
     db
-      .select({ id: accounts.id, code: accounts.code, name: accounts.name, isActive: accounts.isActive, category: accounts.category })
+      .select({ id: accounts.id, code: accounts.code, name: accounts.name, isActive: accounts.isActive, category: accounts.category, subCategory: accounts.subCategory, parentAccountId: accounts.parentAccountId })
       .from(accounts)
       .where(eq(accounts.tenantId, session.tenantId))
       .orderBy(asc(accounts.code)),
@@ -35,7 +36,7 @@ export default async function JournalPage() {
   // The list opens on this month, or on the whole fiscal year picked in the top bar when today is not in it.
   const otherYear = yearInsteadOfMonth(yearViewOf(await getActiveFiscalYear(session.tenantId)), todayIso());
   const period = otherYear ? { from: otherYear.from, to: otherYear.to, label: `FY ${otherYear.code}` } : { ...thisMonth(session.calendar === "BS" ? "BS" : "AD"), label: "This month" };
-  const plain = accountList.map((a) => ({ id: a.id, code: a.code, name: a.name, category: a.category }));
+  const plain = withAccountGroups(accountList).map((a) => ({ id: a.id, code: a.code, name: a.name, category: a.category, group: a.group }));
 
   return (
     <div className="space-y-4">

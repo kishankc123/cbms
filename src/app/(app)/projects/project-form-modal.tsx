@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
@@ -128,14 +129,13 @@ export function ProjectFormModal({ title, projectId, initial, options, onClose, 
           <ul className="space-y-2">
             {rows.map((r) => (
               <li key={r.key} className="grid grid-cols-[minmax(0,1fr)_9rem_2rem] items-center gap-2">
-                <Select aria-label="Expense account" value={r.accountId} onChange={(e) => setRows((all) => all.map((x) => (x.key === r.key ? { ...x, accountId: e.target.value } : x)))}>
-                  <option value="">Choose an account</option>
-                  {options.accounts.map((a) => (
-                    <option key={a.id} value={a.id} disabled={chosen.has(a.id) && a.id !== r.accountId}>
-                      {a.code} {a.name}
-                    </option>
-                  ))}
-                </Select>
+                <SearchSelect
+                  aria-label="Expense account"
+                  value={r.accountId}
+                  options={options.accounts.map((a) => ({ id: a.id, code: a.code, name: a.name, disabled: chosen.has(a.id) && a.id !== r.accountId }))}
+                  placeholder="Choose an account"
+                  onChange={(accountId) => setRows((all) => all.map((x) => (x.key === r.key ? { ...x, accountId } : x)))}
+                />
                 <AmountInput aria-label="Budget amount" value={r.amount} onChange={(e) => setRows((all) => all.map((x) => (x.key === r.key ? { ...x, amount: e.target.value } : x)))} placeholder="0.00" />
                 <button type="button" aria-label="Remove this line" onClick={() => setRows((all) => all.filter((x) => x.key !== r.key))} className="flex h-8 w-8 items-center justify-center rounded-md text-ink-2 hover:bg-hover hover:text-ink">
                   <Trash2 size={14} />

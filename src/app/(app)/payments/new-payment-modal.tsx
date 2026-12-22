@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -652,16 +653,15 @@ function PaymentForm({
             {config.showCategoryAccount && !taxItem && (
               <div>
                 <label className="block text-xs text-gray-500 mb-1">Classification Account</label>
-                <select data-field="category" value={categoryAccountId} onChange={(e) => setCategoryAccountId(e.target.value)} className={inputCls}>
-                  <option value="">
-                    {paymentType === "tax_payment" ? "Default: Tax Payable" : direction === "money_in" ? "Default: Other Income" : "Default: Miscellaneous Expense"}
-                  </option>
-                  {(paymentType === "tax_payment" ? formOptions.taxAccounts : direction === "money_in" ? formOptions.incomeAccounts : formOptions.expenseAccounts).map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.code} — {a.name}
-                    </option>
-                  ))}
-                </select>
+                <SearchSelect
+                  data-field="category"
+                  aria-label="Classification Account"
+                  value={categoryAccountId}
+                  options={paymentType === "tax_payment" ? formOptions.taxAccounts : direction === "money_in" ? formOptions.incomeAccounts : formOptions.expenseAccounts}
+                  blank={paymentType === "tax_payment" ? "Default: Tax Payable" : direction === "money_in" ? "Default: Other Income" : "Default: Miscellaneous Expense"}
+                  onChange={setCategoryAccountId}
+                  className={inputCls}
+                />
               </div>
             )}
 
@@ -721,14 +721,7 @@ function PaymentForm({
             {config.showTransferTo && (
               <div>
                 <label className="block text-xs text-gray-500 mb-1">To Account</label>
-                <select data-field="transferTo" value={transferToAccountId} onChange={(e) => setTransferToAccountId(e.target.value)} disabled={lockedRecon} className={fieldErrors.transferToAccountId ? inputErrCls : inputCls}>
-                  <option value="">Select account</option>
-                  {flatAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
+                <SearchSelect data-field="transferTo" aria-label="To Account" value={transferToAccountId} options={flatAccounts.map((a) => ({ id: a.id, name: a.label }))} placeholder="Select account" onChange={setTransferToAccountId} disabled={lockedRecon} className={fieldErrors.transferToAccountId ? inputErrCls : inputCls} />
               </div>
             )}
             {paymentMethod === "cheque" && (

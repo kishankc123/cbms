@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -471,26 +472,7 @@ function ExpenseForm({
             <section className="space-y-3">
               <SectionTitle>Category and supplier</SectionTitle>
               <Field label="Expense category">
-                <Select data-field="category" disabled={categoryLocked} value={categoryAccountId} onChange={(e) => setCategoryAccountId(e.target.value)}>
-                  <option value="">Select category</option>
-                  {categoryGroups.map((g) =>
-                    g.label ? (
-                      <optgroup key={g.label} label={g.label}>
-                        {g.items.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.code} — {a.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ) : (
-                      g.items.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.code} — {a.name}
-                        </option>
-                      ))
-                    )
-                  )}
-                </Select>
+                <SearchSelect data-field="category" disabled={categoryLocked} value={categoryAccountId} options={categoryGroups.flatMap((g) => g.items.map((a) => ({ id: a.id, code: a.code, name: a.name, group: g.label })))} placeholder="Select category" onChange={setCategoryAccountId} />
               </Field>
               <div>
                 <label className="mb-1 block text-xs font-medium text-ink-2">

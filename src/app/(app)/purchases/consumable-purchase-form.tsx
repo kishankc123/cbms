@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -385,23 +386,19 @@ export function ConsumablePurchaseForm({
                       )}
                     </td>
                     <td className="px-1 py-1 text-center">
-                      <select
+                      <SearchSelect
                         data-row={i}
                         data-col="category"
+                        aria-label={`Line ${i + 1} category`}
                         value={line.categoryId}
-                        onChange={(e) => {
-                          updateLine(i, "categoryId", e.target.value);
+                        options={categoryAccounts}
+                        placeholder="Select category"
+                        onChange={(id) => {
+                          updateLine(i, "categoryId", id);
                           setBadFields((p) => new Set([...p].filter((k) => k !== `cat${i}`)));
                         }}
                         className={`w-[190px] ${cellInputCls} ${bad(`cat${i}`) ? "border-red-400" : ""}`}
-                      >
-                        <option value="">Select category</option>
-                        {categoryAccounts.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.code} — {a.name}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </td>
                     {showLineProjects && (
                       <td className="px-1 py-1 text-center">

@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { RowMenu } from "@/components/row-menu";
@@ -124,15 +125,7 @@ function AccountsPanel({ data }: { data: AssetSetupData }) {
       {data.roles.map((role) => (
         <div key={role.key}>
           <label className="block text-xs text-gray-500 mb-1">{role.label}</label>
-          <select className={input} value={choice[role.key]} onChange={(e) => setChoice({ ...choice, [role.key]: e.target.value })} disabled={!data.canEdit}>
-            {data.chart
-              .filter((a) => a.category === role.category)
-              .map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.code} — {a.name}
-                </option>
-              ))}
-          </select>
+          <SearchSelect aria-label={role.label} className={input} value={choice[role.key]} options={data.chart.filter((a) => a.category === role.category)} onChange={(id) => setChoice({ ...choice, [role.key]: id })} clearable={false} disabled={!data.canEdit} />
           <p className="mt-1 text-xs text-[var(--text-secondary)]">{role.help}</p>
         </div>
       ))}

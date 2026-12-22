@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { LINE_TREATMENTS, type LineTreatment } from "@/lib/purchases/vat-lines";
 
 import { useMemo, useState } from "react";
@@ -163,18 +164,7 @@ export function ItemAddForm({
         </div>
         <div>
           <label className="block text-xs text-gray-500 mb-1">Revenue account</label>
-          <select
-            value={revenueAccountId}
-            onChange={(e) => setRevenueAccountId(e.target.value)}
-            className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full"
-          >
-            <option value="">Use default (Sales Revenue)</option>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.code} — {a.name}
-              </option>
-            ))}
-          </select>
+          <SearchSelect aria-label="Revenue account" value={revenueAccountId} options={accounts} blank="Use default (Sales Revenue)" onChange={setRevenueAccountId} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full" />
         </div>
         {isProduct && (
           <>
