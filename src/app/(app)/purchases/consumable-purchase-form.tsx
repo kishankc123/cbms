@@ -402,14 +402,7 @@ export function ConsumablePurchaseForm({
                     </td>
                     {showLineProjects && (
                       <td className="px-1 py-1 text-center">
-                        <select aria-label={`Line ${i + 1} project`} value={line.projectId ?? ""} disabled={lockedRecon} onChange={(e) => updateLine(i, "projectId", e.target.value)} className={`w-[150px] ${cellInputCls}`}>
-                          <option value="">Same as bill</option>
-                          {projectChoices?.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
+                        <SearchSelect aria-label={`Line ${i + 1} project`} value={line.projectId ?? ""} options={projectChoices ?? []} blank="Same as bill" disabled={lockedRecon} onChange={(id) => updateLine(i, "projectId", id)} className={`w-[150px] ${cellInputCls}`} />
                       </td>
                     )}
                     <td className="px-1 py-1 text-center">

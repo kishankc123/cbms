@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { PaymentModeSelect } from "@/components/payment-mode-select";
 import { useState } from "react";
 import Link from "next/link";
@@ -110,14 +111,7 @@ export function DisposalPanel({ data }: { data: DisposalFormData }) {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="sm:col-span-2">
             <label className={label}>Asset *</label>
-            <select data-field="asset" className={input} value={assetId} onChange={(e) => setAssetId(e.target.value)}>
-              <option value="">Select asset</option>
-              {data.assets.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.assetCode} — {a.name}
-                </option>
-              ))}
-            </select>
+            <SearchSelect data-field="asset" aria-label="Asset" className={input} value={assetId} options={data.assets.map((a) => ({ id: a.id, name: a.name, code: a.assetCode }))} placeholder="Select asset" onChange={setAssetId} />
           </div>
           <div>
             <label className={label}>{kind === "sale" ? "Sale date" : kind === "write_off" ? "Write-off date" : "Disposal date"} *</label>

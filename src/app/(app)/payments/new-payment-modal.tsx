@@ -557,14 +557,7 @@ function PaymentForm({
             {config.needsEmployee && (
               <div>
                 <label className="block text-xs text-gray-500 mb-1">Employee</label>
-                <select data-field="employee" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} className={fieldErrors.employeeId ? inputErrCls : inputCls}>
-                  <option value="">Select employee</option>
-                  {formOptions.employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.name}
-                    </option>
-                  ))}
-                </select>
+                <SearchSelect data-field="employee" aria-label="Employee" value={employeeId} options={formOptions.employees} placeholder="Select employee" onChange={setEmployeeId} className={fieldErrors.employeeId ? inputErrCls : inputCls} />
                 {paymentType === "salary_payment" &&
                   owed !== null &&
                   (() => {

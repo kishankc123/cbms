@@ -1,12 +1,13 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AmountInput } from "@/components/ui/amount-input";
-import { Field, Select } from "@/components/ui/field";
+import { Field } from "@/components/ui/field";
 import { splitProblem } from "@/lib/projects/rules";
-import { useProjectChoices } from "./project-select";
+import { projectOptions, useProjectChoices } from "./project-select";
 
 export type SplitRow = { key: number; projectId: string; amount: string };
 
@@ -52,15 +53,7 @@ export function ProjectSplitField({ projectId, onProjectId, rows, onRows, total,
     return (
       <div>
         <Field label="Project (optional)" hint={hint ?? "The project this belongs to. Its costs and revenue show on the project's page."}>
-          <Select data-field="project" disabled={disabled} value={projectId} onChange={(e) => onProjectId(e.target.value)}>
-            <option value="">No project</option>
-            {choices.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-                {c.closed ? " (closed)" : ""}
-              </option>
-            ))}
-          </Select>
+          <SearchSelect data-field="project" disabled={disabled} value={projectId} options={projectOptions(choices)} blank="No project" onChange={onProjectId} />
         </Field>
         {!disabled && (
           <button type="button" className="mt-1 text-xs font-medium text-accent-text hover:underline" onClick={() => onRows([newSplitRow(projectId, total > 0 ? String(total) : ""), newSplitRow("", "")])}>
@@ -72,20 +65,12 @@ export function ProjectSplitField({ projectId, onProjectId, rows, onRows, total,
   }
 
   return (
-    <fieldset data-field="project" className="rounded-md border border-line p-2.5" disabled={disabled}>
+    <fieldset data-field="project" className="min-w-0 rounded-md border border-line p-2.5" disabled={disabled}>
       <legend className="px-1 text-xs font-medium text-ink-2">Split across projects</legend>
       <ul className="space-y-1.5">
         {rows.map((r) => (
           <li key={r.key} className="grid grid-cols-[minmax(0,1fr)_7rem_1.75rem] items-center gap-1.5">
-            <Select aria-label="Project" value={r.projectId} onChange={(e) => update(r.key, { projectId: e.target.value })}>
-              <option value="">Not assigned</option>
-              {choices.map((c) => (
-                <option key={c.id} value={c.id} disabled={used.has(c.id) && c.id !== r.projectId}>
-                  {c.name}
-                  {c.closed ? " (closed)" : ""}
-                </option>
-              ))}
-            </Select>
+            <SearchSelect aria-label="Project" value={r.projectId} options={projectOptions(choices, (id) => used.has(id) && id !== r.projectId)} blank="Not assigned" onChange={(id) => update(r.key, { projectId: id })} />
             <AmountInput aria-label="Amount" value={r.amount} onChange={(e) => update(r.key, { amount: e.target.value })} placeholder="0.00" />
             <button type="button" aria-label="Remove this part" onClick={() => onRows(rows.length > 2 ? rows.filter((x) => x.key !== r.key) : rows)} disabled={rows.length <= 2} className="flex h-8 w-7 items-center justify-center rounded-md text-ink-2 hover:bg-hover hover:text-ink disabled:opacity-40">
               <Trash2 size={13} />
@@ -97,7 +82,7 @@ export function ProjectSplitField({ projectId, onProjectId, rows, onRows, total,
         <span className={Math.abs(left) < 0.005 ? "text-[var(--success-text)]" : "text-[var(--warning-text)]"}>
           {Math.abs(left) < 0.005 ? `Adds up to ${money(total)}` : left > 0 ? `${money(left)} still to share out (of ${money(total)})` : `${money(-left)} more than the ${money(total)}`}
         </span>
-        <span className="flex items-center gap-1">
+        <span className="flex flex-wrap items-center gap-1">
           <Button size="sm" variant="ghost" icon={<Plus size={12} />} onClick={() => onRows([...rows, newSplitRow("", left > 0 ? String(left) : "")])}>
             Add a part
           </Button>

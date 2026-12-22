@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useState } from "react";
 import { useOpeningDateGuard } from "@/components/inventory/opening-date";
@@ -572,14 +573,7 @@ export function PurchaseInvoiceForm({
                     )}
                     {showLineProjects && (
                       <td className="px-1 py-1 text-center">
-                        <select aria-label={`Line ${i + 1} project`} value={line.projectId ?? ""} disabled={lockedRecon} onChange={(e) => updateLine(i, "projectId", e.target.value)} className={`w-[150px] ${cellInputCls}`}>
-                          <option value="">No project</option>
-                          {projectChoices?.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))}
-                        </select>
+                        <SearchSelect aria-label={`Line ${i + 1} project`} value={line.projectId ?? ""} options={projectChoices ?? []} blank="No project" disabled={lockedRecon} onChange={(id) => updateLine(i, "projectId", id)} className={`w-[150px] ${cellInputCls}`} />
                       </td>
                     )}
                     <td className="px-1 py-1 text-center">

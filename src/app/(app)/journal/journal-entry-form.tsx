@@ -136,21 +136,16 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
               </td>
               {showProjects && (
                 <td className="py-1 pl-2">
-                  <select
+                  <SearchSelect
                     aria-label={`Line ${i + 1} project`}
                     value={takesProject(row.accountId) ? row.projectId : ""}
                     disabled={!takesProject(row.accountId)}
                     title={takesProject(row.accountId) ? undefined : "Only income and expense lines can belong to a project"}
-                    onChange={(e) => updateRow(i, "projectId", e.target.value)}
-                    className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full"
-                  >
-                    <option value="">No project</option>
-                    {projectChoices?.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                    options={projectChoices ?? []}
+                    blank="No project"
+                    onChange={(id) => updateRow(i, "projectId", id)}
+                    className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full min-w-36"
+                  />
                 </td>
               )}
             </tr>

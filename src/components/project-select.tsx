@@ -1,10 +1,14 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useEffect, useRef, useState } from "react";
-import { Field, Select } from "@/components/ui/field";
+import { Field } from "@/components/ui/field";
 import { getProjectChoices } from "@/app/(app)/projects/actions";
 
 type Choice = { id: string; name: string; closed: boolean };
+
+/** The choices as a search list shows them; a project in `taken` is shown but can't be chosen. */
+export const projectOptions = (choices: Choice[], taken?: (id: string) => boolean) => choices.map((c) => ({ id: c.id, name: c.closed ? `${c.name} (closed)` : c.name, disabled: taken?.(c.id) }));
 
 /** The projects an entry can be assigned to (none at all when project accounting is off, or the person may not see projects). Null while they load. */
 export function useProjectChoices(current?: string | string[] | null): Choice[] | null {
@@ -34,15 +38,7 @@ export function ProjectSelect({ value, onChange, disabled, hint, className }: { 
   if (!choices || choices.length === 0) return null;
   return (
     <Field label="Project (optional)" hint={hint ?? "The project this belongs to. Its costs and revenue show on the project's page."} className={className}>
-      <Select data-field="project" disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">No project</option>
-        {choices.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.name}
-            {c.closed ? " (closed)" : ""}
-          </option>
-        ))}
-      </Select>
+      <SearchSelect data-field="project" disabled={disabled} value={value} options={projectOptions(choices)} blank="No project" onChange={onChange} />
     </Field>
   );
 }
