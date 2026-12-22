@@ -18,7 +18,7 @@ export type JournalFilters = {
   entryId?: string;
 };
 
-export type JournalLineRow = { accountId: string; code: string; name: string; note: string; debit: number; credit: number };
+export type JournalLineRow = { accountId: string; code: string; name: string; note: string; debit: number; credit: number; projectId: string | null };
 export type JournalRow = {
   id: string;
   date: string;
@@ -27,6 +27,8 @@ export type JournalRow = {
   source: string;
   own: boolean;
   state: EntryState;
+  /** An edit has replaced an earlier version of it. */
+  edited: boolean;
   amount: number;
   enteredBy: string;
   enteredAt: string;
@@ -36,6 +38,14 @@ export type JournalRow = {
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+const OWN = (t: string) => sql`${sql.raw(t)}.source_type = 'manual' and ${sql.raw(t)}.source_id is null and ${sql.raw(t)}.reversal_of_id is null`;
+/** An earlier version of an edited entry, or the undo of one: a later entry carries the same voucher number (numbers are given out once, so only an edit does that). */
+const SUPERSEDED = sql`(${journalEntries.isReversed} or ${journalEntries.reversalOfId} is not null) and ${journalEntries.sourceType} = 'manual' and ${journalEntries.referenceNumber} ~ ${OWN_VOUCHER_PATTERN} and exists (
+  select 1 from journal_entries o join journal_entries n on n.tenant_id = o.tenant_id and n.reference_number = o.reference_number
+  where o.id = coalesce(${journalEntries.reversalOfId}, ${journalEntries.id}) and ${OWN("o")} and ${OWN("n")} and n.created_at > o.created_at)`;
+const EDITED = sql<boolean>`(${journalEntries.sourceType} = 'manual' and ${journalEntries.sourceId} is null and ${journalEntries.reversalOfId} is null and ${journalEntries.referenceNumber} ~ ${OWN_VOUCHER_PATTERN} and exists (
+  select 1 from journal_entries o where o.tenant_id = ${journalEntries.tenantId} and o.reference_number = ${journalEntries.referenceNumber} and ${OWN("o")} and o.is_reversed and o.created_at < ${journalEntries.createdAt}))`;
 
 function conditions(tenantId: string, f: JournalFilters): SQL[] {
   const where: SQL[] = [eq(journalEntries.tenantId, tenantId)];
@@ -51,6 +61,9 @@ function conditions(tenantId: string, f: JournalFilters): SQL[] {
   if (f.status === "posted") where.push(eq(journalEntries.isReversed, false), isNull(journalEntries.reversalOfId));
   if (f.status === "reversed") where.push(eq(journalEntries.isReversed, true), isNull(journalEntries.reversalOfId));
   if (f.status === "reversal") where.push(isNotNull(journalEntries.reversalOfId));
+
+  // An edited entry is listed once, as it is now; its earlier versions are under Reversed and Reversal.
+  if (!f.status && !f.entryId) where.push(sql`not (${SUPERSEDED})`);
 
   if (f.accountId && isUuid(f.accountId)) where.push(sql`exists (select 1 from ${journalLines} l where l.journal_entry_id = ${journalEntries.id} and l.account_id = ${f.accountId})`);
 
@@ -72,7 +85,7 @@ function conditions(tenantId: string, f: JournalFilters): SQL[] {
 /** One page of entries, newest first. `hasMore` says whether there are further ones after this page. */
 export async function listJournal(tenantId: string, filters: JournalFilters, page: { limit: number; offset?: number }): Promise<{ rows: JournalRow[]; hasMore: boolean }> {
   const found = await db
-    .select({ e: journalEntries, who: users.name })
+    .select({ e: journalEntries, who: users.name, edited: EDITED })
     .from(journalEntries)
     .leftJoin(users, eq(users.id, journalEntries.createdBy))
     .where(and(...conditions(tenantId, filters)))
@@ -83,7 +96,7 @@ export async function listJournal(tenantId: string, filters: JournalFilters, pag
   const shown = found.slice(0, page.limit);
   const lines = shown.length
     ? await db
-        .select({ entryId: journalLines.journalEntryId, accountId: journalLines.accountId, code: accounts.code, name: accounts.name, note: journalLines.description, debit: journalLines.debitAmount, credit: journalLines.creditAmount })
+        .select({ entryId: journalLines.journalEntryId, accountId: journalLines.accountId, code: accounts.code, name: accounts.name, note: journalLines.description, debit: journalLines.debitAmount, credit: journalLines.creditAmount, projectId: journalLines.projectId })
         .from(journalLines)
         .innerJoin(journalEntries, eq(journalEntries.id, journalLines.journalEntryId))
         .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
@@ -93,12 +106,12 @@ export async function listJournal(tenantId: string, filters: JournalFilters, pag
   const linesOf = new Map<string, JournalLineRow[]>();
   for (const l of lines) {
     const list = linesOf.get(l.entryId) ?? [];
-    list.push({ accountId: l.accountId, code: l.code, name: l.name, note: l.note ?? "", debit: Number(l.debit), credit: Number(l.credit) });
+    list.push({ accountId: l.accountId, code: l.code, name: l.name, note: l.note ?? "", debit: Number(l.debit), credit: Number(l.credit), projectId: l.projectId });
     linesOf.set(l.entryId, list);
   }
   return {
     hasMore,
-    rows: shown.map(({ e, who }) => {
+    rows: shown.map(({ e, who, edited }) => {
       const own = linesOf.get(e.id) ?? [];
       return {
         id: e.id,
@@ -108,6 +121,7 @@ export async function listJournal(tenantId: string, filters: JournalFilters, pag
         source: sourceLabel(e),
         own: isOwnEntry(e),
         state: entryState(e),
+        edited: Boolean(edited),
         amount: round2(own.reduce((s, l) => s + l.debit, 0)),
         enteredBy: who ?? "",
         enteredAt: e.createdAt.toISOString(),

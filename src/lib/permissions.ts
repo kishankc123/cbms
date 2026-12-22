@@ -131,7 +131,7 @@ export const PERMISSION_CATALOG: PermissionModule[] = [
     extras: [{ key: "view_salary", label: "See salary amounts", help: "See and change what people are paid: salaries, salary sheets, salary components and the payroll reports", staffDefault: false }],
   },
   { key: "bank_reconciliation", label: "Bank Reconciliation", description: "Bank accounts and reconciliations", actions: ["view", "create", "edit"] },
-  { key: "chart_of_accounts", label: "Chart of Accounts & Journal", description: "Accounts, manual journal entries and the Dashboard's figures", actions: ["view", "create", "edit", "void", "delete"], help: { void: "Reverse journal entries", delete: "Delete accounts" } },
+  { key: "chart_of_accounts", label: "Chart of Accounts & Journal", description: "Accounts, manual journal entries and the Dashboard's figures", actions: ["view", "create", "edit", "void", "delete"], help: { edit: "Change accounts and manual journal entries", void: "Reverse journal entries", delete: "Delete accounts" } },
   { key: "compliance", label: "Compliance", description: "Tax, statutory items, calendar and penalties", actions: ["view", "create", "edit", "void", "delete"], help: { void: "Void tax charges", delete: "Delete calendar and statutory items" } },
   { key: "audit", label: "Audit", description: "Audit rules, exceptions and period locking", actions: ["view", "create", "edit", "delete"], help: { delete: "Delete audit rules" } },
   ...REPORT_MODULES,
