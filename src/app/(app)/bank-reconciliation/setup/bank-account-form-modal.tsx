@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { BankLogo } from "@/components/bank-logo";
 import { Button } from "@/components/ui/button";
 import { AmountInput } from "@/components/ui/amount-input";
-import { Field, Input, Select } from "@/components/ui/field";
+import { Field, Input } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { useProblem } from "@/components/problem-dialog";
 import { defaultModeNames, KIND_LABEL, type Institution, type InstitutionKind } from "@/lib/banking/institution-rules";

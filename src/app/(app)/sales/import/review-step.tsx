@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { PaymentModeSelect } from "@/components/payment-mode-select";
 import { useMemo, useState } from "react";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -254,21 +255,19 @@ function Groups({ review, decisions, onDecisions, setup }: Props & { review: Rev
                   {g.suggestion ? ` · looks like ${g.suggestion.name} (${Math.round(g.suggestion.score * 100)}%)` : ""}
                 </p>
               </div>
-              <select className={`${field} w-64`} value={valueOf(g.key)} onChange={(e) => decide(g.key, g.text, e.target.value, d?.action === "existing" ? d.remember : true)}>
-                <option value="">Decide…</option>
-                <option value="create">Create as a new customer</option>
-                <option value="skip">Skip these rows</option>
-                {g.suggestion && <option value={g.suggestion.customerId}>Use {g.suggestion.name}</option>}
-                <optgroup label="Use an existing customer">
-                  {customers
-                    .filter((c) => c.id !== g.suggestion?.customerId)
-                    .map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                </optgroup>
-              </select>
+              <SearchSelect
+                aria-label={`What to do with ${g.text}`}
+                className={`${field} w-64`}
+                value={valueOf(g.key)}
+                placeholder="Decide…"
+                options={[
+                  { id: "create", name: "Create as a new customer" },
+                  { id: "skip", name: "Skip these rows" },
+                  ...(g.suggestion ? [{ id: g.suggestion.customerId, name: `Use ${g.suggestion.name}` }] : []),
+                  ...customers.filter((x) => x.id !== g.suggestion?.customerId).map((x) => ({ id: x.id, name: x.name, group: "Use an existing customer" })),
+                ]}
+                onChange={(v) => decide(g.key, g.text, v, d?.action === "existing" ? d.remember : true)}
+              />
               {d?.action === "create" && <input className={`${field} w-56`} value={d.name} onChange={(e) => set(g.key, { action: "create", name: e.target.value })} aria-label="New customer name" />}
               {d?.action === "existing" && (
                 <label className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">

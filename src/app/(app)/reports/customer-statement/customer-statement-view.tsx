@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ReportFilter } from "@/components/calendar/report-filter";
@@ -70,14 +71,7 @@ export function CustomerStatementView({
       <ReportFilter from={from} to={to} fiscal={fiscal}>
         <div>
           <label className="block text-xs text-gray-500 mb-1">Customer</label>
-          <select value={customerId ?? ""} onChange={(e) => pickCustomer(e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 min-w-56">
-            <option value="">Select a customer…</option>
-            {customers.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+          <SearchSelect aria-label="Customer" value={customerId ?? ""} options={customers} placeholder="Select a customer…" onChange={pickCustomer} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-64" />
         </div>
       </ReportFilter>
 

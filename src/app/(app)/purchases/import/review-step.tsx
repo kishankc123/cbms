@@ -263,21 +263,19 @@ function SupplierGroups({ review, supplierDecisions: decisions, onSupplierDecisi
                   {g.suggestion ? ` · looks like ${g.suggestion.name} (${Math.round(g.suggestion.score * 100)}%)` : ""}
                 </p>
               </div>
-              <select className={`${field} w-64`} value={valueOf(g.key)} onChange={(e) => decide(g.key, g.text, e.target.value, d?.action === "existing" ? d.remember : true)}>
-                <option value="">Decide…</option>
-                <option value="create">Create as a new supplier</option>
-                <option value="skip">Skip these rows</option>
-                {g.suggestion && <option value={g.suggestion.vendorId}>Use {g.suggestion.name}</option>}
-                <optgroup label="Use an existing supplier">
-                  {suppliers
-                    .filter((s) => s.id !== g.suggestion?.vendorId)
-                    .map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                </optgroup>
-              </select>
+              <SearchSelect
+                aria-label={`What to do with ${g.text}`}
+                className={`${field} w-64`}
+                value={valueOf(g.key)}
+                placeholder="Decide…"
+                options={[
+                  { id: "create", name: "Create as a new supplier" },
+                  { id: "skip", name: "Skip these rows" },
+                  ...(g.suggestion ? [{ id: g.suggestion.vendorId, name: `Use ${g.suggestion.name}` }] : []),
+                  ...suppliers.filter((x) => x.id !== g.suggestion?.vendorId).map((x) => ({ id: x.id, name: x.name, group: "Use an existing supplier" })),
+                ]}
+                onChange={(v) => decide(g.key, g.text, v, d?.action === "existing" ? d.remember : true)}
+              />
               {d?.action === "create" && <input className={`${field} w-56`} value={d.name} onChange={(e) => set(g.key, { action: "create", name: e.target.value })} aria-label="New supplier name" />}
               {d?.action === "existing" && (
                 <label className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">

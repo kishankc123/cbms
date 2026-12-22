@@ -6,7 +6,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { AmountInput } from "@/components/ui/amount-input";
-import { Field, Input, Select, Textarea } from "@/components/ui/field";
+import { Field, Input, Textarea } from "@/components/ui/field";
 import { DatePicker } from "@/components/calendar/date-picker";
 import { useProblem, type FieldRules } from "@/components/problem-dialog";
 import { projectInputProblem } from "@/lib/projects/rules";
@@ -93,14 +93,7 @@ export function ProjectFormModal({ title, projectId, initial, options, onClose, 
           <Input name="code" value={form.code} onChange={(e) => set("code", e.target.value)} placeholder="KRR-01" maxLength={30} />
         </Field>
         <Field label="Customer" hint="Who the project is for. Optional.">
-          <Select value={form.customerId} onChange={(e) => set("customerId", e.target.value)}>
-            <option value="">No customer</option>
-            {options.customers.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </Select>
+          <SearchSelect value={form.customerId} options={options.customers} blank="No customer" onChange={(id) => set("customerId", id)} />
         </Field>
         <Field label="Start date" required>
           <DatePicker value={form.startDate} onChange={(v) => set("startDate", v)} max={form.endDate || undefined} />

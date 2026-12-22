@@ -546,14 +546,7 @@ function PaymentForm({
             {config.needsCustomer && (
               <div>
                 <label className="block text-xs text-gray-500 mb-1">Customer</label>
-                <select data-field="customer" value={customerId} onChange={(e) => setCustomerId(e.target.value)} className={fieldErrors.customerId ? inputErrCls : inputCls}>
-                  <option value="">Select customer</option>
-                  {formOptions.customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                <SearchSelect data-field="customer" aria-label="Customer" value={customerId} options={formOptions.customers} placeholder="Select customer" onChange={setCustomerId} className={fieldErrors.customerId ? inputErrCls : inputCls} />
                 {paymentType === "customer_refund" && refundable && (
                   <p className="mt-1 text-xs text-gray-500">
                     Can be refunded: {fmt(refundable.total)}
@@ -613,14 +606,7 @@ function PaymentForm({
             {(config.needsVendor || config.optionalVendor) && (
               <div>
                 <label className="block text-xs text-gray-500 mb-1">Supplier{config.optionalVendor ? " (optional)" : ""}</label>
-                <select data-field="vendor" value={vendorId} onChange={(e) => setVendorId(e.target.value)} className={fieldErrors.vendorId ? inputErrCls : inputCls}>
-                  <option value="">{config.optionalVendor ? "No supplier" : "Select supplier"}</option>
-                  {formOptions.vendors.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ))}
-                </select>
+                <SearchSelect data-field="vendor" aria-label="Supplier" value={vendorId} options={formOptions.vendors} blank={config.optionalVendor ? "No supplier" : undefined} placeholder="Select supplier" onChange={setVendorId} className={fieldErrors.vendorId ? inputErrCls : inputCls} />
               </div>
             )}
             {config.optionalOtherParty && (

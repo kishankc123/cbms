@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useCallback, useEffect, useState } from "react";
 import { LedgerLinesField, PaymentModeSelect, useLedgerSplit } from "@/components/payment-mode-select";
 
@@ -139,18 +140,7 @@ export function PaymentModal({
             <label className="block text-xs text-gray-500 mb-1">
               Customer <span className="text-red-600">(required — amount doesn&apos;t match the total)</span>
             </label>
-            <select
-              value={customerId}
-              onChange={(e) => setCustomerId(e.target.value)}
-              className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full"
-            >
-              <option value="">Select customer</option>
-              {allCustomers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            <SearchSelect aria-label="Customer" value={customerId} options={allCustomers} placeholder="Select customer" onChange={setCustomerId} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full" />
           </div>
         )}
 

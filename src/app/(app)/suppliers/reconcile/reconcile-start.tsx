@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -134,14 +135,7 @@ export function ReconcileStart({ suppliers, initialSupplierId, today, canCreate,
           <h2 className="text-sm font-semibold text-ink">New reconciliation</h2>
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Supplier" required>
-              <Select value={vendorId} onChange={(e) => { setVendorId(e.target.value); setPreview(null); }}>
-                <option value="">Choose supplier</option>
-                {suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </Select>
+              <SearchSelect value={vendorId} options={suppliers} placeholder="Choose supplier" onChange={(id) => { setVendorId(id); setPreview(null); }} />
             </Field>
             <Field label="From" required>
               <DatePicker id="rec-from" value={from} onChange={(v) => { setFrom(v); setPreview(null); }} className="h-8 w-full rounded-md border border-line-strong bg-surface px-2.5 text-[13px]" />
