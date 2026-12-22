@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Select, controlClass } from "@/components/ui/field";
@@ -49,14 +50,7 @@ export function ReportFilters({ years, employees, current, usesRange }: { years:
           </label>
           <label className="text-xs text-ink-2">
             Employee
-            <Select className="mt-1 w-52" value={current.employee} onChange={(e) => go({ employee: e.target.value })}>
-              <option value="">All employees</option>
-              {employees.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.name}
-                </option>
-              ))}
-            </Select>
+            <SearchSelect aria-label="Employee" className={`${controlClass} mt-1 w-52`} value={current.employee} options={employees} blank="All employees" onChange={(id) => go({ employee: id })} />
           </label>
         </>
       )}

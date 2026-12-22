@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { FileSpreadsheet, Printer } from "lucide-react";
@@ -153,14 +154,7 @@ export function SalesByModeView({ data, from, to, today, fiscal, calendar, compa
             <label className="mb-1 block text-xs text-[var(--text-secondary)]" htmlFor="sales-mode-customer">
               Customer
             </label>
-            <select id="sales-mode-customer" value={customerId ?? ""} onChange={(e) => setCustomer(e.target.value)} className="max-w-56 rounded border border-[var(--card-border)] bg-[var(--card-bg)] px-2 py-1.5 text-sm text-[var(--text-primary)]">
-              <option value="">All customers</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            <SearchSelect id="sales-mode-customer" value={customerId ?? ""} options={customers} blank="All customers" onChange={setCustomer} className="w-56 rounded border border-[var(--card-border)] bg-[var(--card-bg)] px-2 py-1.5 text-sm text-[var(--text-primary)]" />
           </div>
         </ReportFilter>
       </div>

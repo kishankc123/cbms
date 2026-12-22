@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { Fragment, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -687,14 +688,7 @@ function ExplainExcess({ row, accounts, today, bankAccountId, onClose, onDone }:
     >
       <div className="space-y-3">
         <Field label="Income account" required>
-          <Select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-            <option value="">Choose account</option>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label}
-              </option>
-            ))}
-          </Select>
+          <SearchSelect value={accountId} options={accounts.map((a) => ({ id: a.id, name: a.label }))} placeholder="Choose account" onChange={setAccountId} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Amount explained">

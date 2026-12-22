@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
@@ -8,7 +9,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { AmountInput } from "@/components/ui/amount-input";
-import { Input, Select } from "@/components/ui/field";
+import { controlClass, Input } from "@/components/ui/field";
 import { StatusPill } from "@/components/ui/status-pill";
 import { entryProblem } from "@/lib/payroll/incentive-rules";
 import { deleteRoundAction, saveRoundAction, setRoundStatusAction } from "../actions";
@@ -124,21 +125,22 @@ export function RoundEditor({
             {rows.map((r) => (
               <tr key={r.key}>
                 <td className={td}>
-                  <Select value={r.employeeId} disabled={readOnly} onChange={(e) => set(r.key, { employeeId: e.target.value })}>
-                    <option value="">Choose employee</option>
-                    {employees.map((e) => (
-                      // Someone already chosen in another row can't be chosen again.
-                      <option key={e.id} value={e.id} disabled={e.id !== r.employeeId && rows.some((x) => x.employeeId === e.id)}>
-                        {e.code} {e.name}
-                      </option>
-                    ))}
-                  </Select>
+                  <SearchSelect
+                    aria-label="Employee"
+                    value={r.employeeId}
+                    disabled={readOnly}
+                    // Someone already chosen in another row can't be chosen again.
+                    options={employees.map((e) => ({ id: e.id, name: e.name, code: e.code, disabled: e.id !== r.employeeId && rows.some((x) => x.employeeId === e.id) }))}
+                    placeholder="Choose employee"
+                    onChange={(id) => set(r.key, { employeeId: id })}
+                    className={`${controlClass} w-full min-w-44`}
+                  />
                 </td>
                 <td className={td}>
-                  <AmountInput type="number" step="0.01" min="0" disabled={readOnly} value={r.amount} onChange={(e) => set(r.key, { amount: e.target.value })} className="w-full text-right" />
+                  <AmountInput type="number" step="0.01" min="0" disabled={readOnly} value={r.amount} onChange={(e) => set(r.key, { amount: e.target.value })} className="w-full min-w-28 text-right" />
                 </td>
                 <td className={td}>
-                  <Input value={r.note} disabled={readOnly} onChange={(e) => set(r.key, { note: e.target.value })} placeholder="Why, or what target" />
+                  <Input value={r.note} disabled={readOnly} onChange={(e) => set(r.key, { note: e.target.value })} placeholder="Why, or what target" className="min-w-36" />
                 </td>
                 <td className={`${td} text-center`}>
                   {!readOnly && (

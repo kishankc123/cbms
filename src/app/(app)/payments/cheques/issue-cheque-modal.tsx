@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { DatePicker } from "@/components/calendar/date-picker";
 import { D } from "@/components/calendar/date-text";
@@ -164,33 +165,21 @@ export function IssueChequeModal({ replacing, today, onClose, onSaved }: { repla
               </Field>
               {payeeKind === "supplier" ? (
                 <Field label="Supplier" required>
-                  <Select value={vendorId} onChange={(e) => setVendorId(e.target.value)} disabled={Boolean(replacing)}>
-                    <option value="">Select supplier</option>
-                    {data.vendors.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name}
-                      </option>
-                    ))}
-                  </Select>
+                  <SearchSelect value={vendorId} options={data.vendors} placeholder="Select supplier" onChange={setVendorId} disabled={Boolean(replacing)} />
                 </Field>
               ) : (
                 <Field label="Expense" required>
-                  <Select
+                  <SearchSelect
                     value={expenseId}
-                    onChange={(e) => {
-                      setExpenseId(e.target.value);
-                      const open = data.expenses.find((x) => x.id === e.target.value)?.open;
+                    options={data.expenses.map((x) => ({ id: x.id, name: `${x.number} · ${x.label} · ${money(x.open)} open` }))}
+                    placeholder="Select expense"
+                    onChange={(id) => {
+                      setExpenseId(id);
+                      const open = data.expenses.find((x) => x.id === id)?.open;
                       if (open) setAmount(String(open));
                     }}
                     disabled={Boolean(replacing)}
-                  >
-                    <option value="">Select expense</option>
-                    {data.expenses.map((x) => (
-                      <option key={x.id} value={x.id}>
-                        {x.number} · {x.label} · {money(x.open)} open
-                      </option>
-                    ))}
-                  </Select>
+                  />
                 </Field>
               )}
               <Field label="Drawn on" required>

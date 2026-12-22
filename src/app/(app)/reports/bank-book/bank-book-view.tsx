@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ReportFilter } from "@/components/calendar/report-filter";
@@ -77,14 +78,7 @@ export function BankBookView({
       <ReportFilter from={from} to={to} fiscal={fiscal}>
         <div>
           <label className="block text-xs text-gray-500 mb-1">Bank account</label>
-          <select value={accountId ?? ""} onChange={(e) => pickAccount(e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 min-w-56">
-            <option value="">Select a bank account…</option>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.code} — {a.name}
-              </option>
-            ))}
-          </select>
+          <SearchSelect aria-label="Bank account" value={accountId ?? ""} options={accounts} placeholder="Select a bank account…" onChange={pickAccount} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-64" />
         </div>
       </ReportFilter>
 

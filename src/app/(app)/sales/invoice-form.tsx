@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -329,14 +330,7 @@ export function InvoiceForm({
                     </td>
                     {projectChoices && projectChoices.length > 0 && (
                       <td className="px-1 py-1 text-center">
-                        <select aria-label={`Row ${i + 1} project`} value={row.projectId ?? ""} onChange={(e) => setRows((prev) => prev.map((x, idx) => (idx === i ? { ...x, projectId: e.target.value } : x)))} className={`mx-auto block w-36 ${cellInputCls}`}>
-                          <option value="">No project</option>
-                          {projectChoices.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
+                        <SearchSelect aria-label={`Row ${i + 1} project`} value={row.projectId ?? ""} options={projectChoices} blank="No project" onChange={(id) => setRows((prev) => prev.map((x, idx) => (idx === i ? { ...x, projectId: id } : x)))} className={`mx-auto block w-36 ${cellInputCls}`} />
                       </td>
                     )}
                     <td className="px-1 py-1 text-center">

@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Undo2 } from "lucide-react";
@@ -158,14 +159,7 @@ export function ReturnsList({
           <span className="text-xs text-ink-2">To</span>
           <DatePicker value={dateTo} onChange={setDateTo} className={`${controlClass} w-40`} />
         </div>
-        <Select aria-label={partyLabel} value={partyFilter} onChange={(e) => setPartyFilter(e.target.value)} className="w-44">
-          <option value="">All {partyLabel.toLowerCase()}s</option>
-          {Object.values(partyById).map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </Select>
+        <SearchSelect aria-label={partyLabel} value={partyFilter} options={Object.values(partyById)} blank={`All ${partyLabel.toLowerCase()}s`} onChange={setPartyFilter} className={`${controlClass} w-44`} />
         <Select aria-label="Status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-36">
           <option value="">All statuses</option>
           <option value="active">Active</option>

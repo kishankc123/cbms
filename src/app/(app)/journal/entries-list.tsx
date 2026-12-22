@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BookOpen, ChevronRight } from "lucide-react";
@@ -8,7 +9,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useProblem } from "@/components/problem-dialog";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/field";
+import { Select, controlClass } from "@/components/ui/field";
 import { Amount, DataTable, Td, Th, Tr } from "@/components/ui/data-table";
 import { FilterBar, SearchInput } from "@/components/ui/filters";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
@@ -127,14 +128,7 @@ export function EntriesList({ accounts, period, opened, canReverse }: { accounts
             </option>
           ))}
         </Select>
-        <Select value={filters.accountId} onChange={(e) => set({ accountId: e.target.value })} aria-label="Account" className="w-56">
-          <option value="">All accounts</option>
-          {accounts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.code} — {a.name}
-            </option>
-          ))}
-        </Select>
+        <SearchSelect aria-label="Account" value={filters.accountId ?? ""} options={accounts} blank="All accounts" onChange={(accountId) => set({ accountId })} className={`${controlClass} w-56`} />
         <Select value={filters.status} onChange={(e) => set({ status: e.target.value as JournalFilters["status"] })} aria-label="Status" className="w-36">
           <option value="">All statuses</option>
           <option value="posted">Posted</option>

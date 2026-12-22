@@ -1,7 +1,8 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Select } from "@/components/ui/field";
+import { controlClass, Select } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { KIND_LABEL, PERIOD_KINDS, type CompareWith, type PeriodKind } from "@/lib/ledger/pnl-compare-rules";
 
@@ -44,15 +45,14 @@ export function ProjectFilter({ value, projects }: { value: string; projects: { 
   return (
     <label className="block">
       <span className="mb-1 block text-xs font-medium text-ink-2">Project</span>
-      <Select value={value} onChange={(e) => set({ project: e.target.value || null })} className="w-52">
-        <option value="">All entries</option>
-        <option value="none">Not assigned to a project</option>
-        {projects.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      </Select>
+      <SearchSelect
+        aria-label="Project"
+        value={value}
+        options={[{ id: "none", name: "Not assigned to a project" }, ...projects.map((p) => ({ id: p.id, name: p.name, group: "Projects" }))]}
+        blank="All entries"
+        onChange={(id) => set({ project: id || null })}
+        className={`${controlClass} w-52`}
+      />
     </label>
   );
 }

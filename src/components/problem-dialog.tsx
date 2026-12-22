@@ -6,7 +6,7 @@ import { friendlyMessage } from "@/lib/user-facing-errors";
 
 /**
  * Moves the cursor to the element `selector` matches (or to the first control inside it) — used after a
- * problem dialog is closed, so the person lands in the field that needs attention. A select is opened so an
+ * problem dialog is closed, so the person lands in the field that needs attention. A select or search box is opened so an
  * option can be chosen at once, and so is anything marked `data-opens` (e.g. a supplier dropdown).
  */
 export function focusTarget(selector: string) {
@@ -16,7 +16,7 @@ export function focusTarget(selector: string) {
   if (!target) return;
   target.scrollIntoView({ block: "center" });
   target.focus();
-  if (el.hasAttribute("data-opens")) target.click();
+  if (el.hasAttribute("data-opens") || target.getAttribute("role") === "combobox") target.click();
   else if (target instanceof HTMLSelectElement) {
     try {
       target.showPicker();

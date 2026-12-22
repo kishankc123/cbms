@@ -1,12 +1,13 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { PageHeader } from "@/components/ui/page-header";
-import { Input, Select } from "@/components/ui/field";
+import { controlClass, Input } from "@/components/ui/field";
 import { AmountInput } from "@/components/ui/amount-input";
 import { StatusPill } from "@/components/ui/status-pill";
 import { DatePicker } from "@/components/calendar/date-picker";
@@ -148,14 +149,7 @@ export function StockView({ projects, items, docs, canEdit, today, calendar }: {
           <div className="mb-3 grid grid-cols-2 gap-3">
             <label className="block text-xs font-medium text-ink-2">
               Project
-              <Select aria-label="Project" value={projectId} onChange={(e) => setProjectId(e.target.value)} className="mt-1">
-                <option value="">Choose a project</option>
-                {(open === "issue" ? openProjects : projects).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
+              <SearchSelect aria-label="Project" value={projectId} options={open === "issue" ? openProjects : projects} placeholder="Choose a project" onChange={setProjectId} className={`${controlClass} mt-1 w-full`} />
             </label>
             <label className="block text-xs font-medium text-ink-2">
               Date
@@ -173,14 +167,13 @@ export function StockView({ projects, items, docs, canEdit, today, calendar }: {
               const item = items.find((i) => i.id === r.itemId);
               return (
                 <li key={r.key} className="grid grid-cols-[minmax(0,1fr)_6rem_2rem] items-center gap-2">
-                  <Select aria-label="Item" value={r.itemId} onChange={(e) => setRows((all) => all.map((x) => (x.key === r.key ? { ...x, itemId: e.target.value } : x)))}>
-                    <option value="">Choose an item</option>
-                    {items.map((i) => (
-                      <option key={i.id} value={i.id} disabled={rows.some((x) => x.itemId === i.id && x.key !== r.key)}>
-                        {i.name} ({i.quantity} on hand)
-                      </option>
-                    ))}
-                  </Select>
+                  <SearchSelect
+                    aria-label="Item"
+                    value={r.itemId}
+                    options={items.map((i) => ({ id: i.id, name: `${i.name} (${i.quantity} on hand)`, disabled: rows.some((x) => x.itemId === i.id && x.key !== r.key) }))}
+                    placeholder="Choose an item"
+                    onChange={(id) => setRows((all) => all.map((x) => (x.key === r.key ? { ...x, itemId: id } : x)))}
+                  />
                   <AmountInput aria-label="Quantity" value={r.quantity} onChange={(e) => setRows((all) => all.map((x) => (x.key === r.key ? { ...x, quantity: e.target.value } : x)))} placeholder="Qty" />
                   <button type="button" aria-label="Remove this line" onClick={() => setRows((all) => all.filter((x) => x.key !== r.key))} className="flex h-8 w-8 items-center justify-center rounded-md text-ink-2 hover:bg-hover hover:text-ink">
                     <Trash2 size={14} />

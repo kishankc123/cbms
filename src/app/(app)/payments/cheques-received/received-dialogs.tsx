@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useEffect, useState, useTransition } from "react";
 import { DatePicker } from "@/components/calendar/date-picker";
 import { D } from "@/components/calendar/date-text";
@@ -96,14 +97,7 @@ export function ReceiveChequeModal({ today, onClose, onSaved }: { today: string;
           <div className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Customer" required className="sm:col-span-2">
-                <Select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-                  <option value="">Select customer</option>
-                  {data.customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </Select>
+                <SearchSelect value={customerId} options={data.customers} placeholder="Select customer" onChange={setCustomerId} />
               </Field>
               <Field label="Drawn on (their bank)" required>
                 <Input value={drawerBank} onChange={(e) => setDrawerBank(e.target.value)} placeholder="Nabil Bank" />

@@ -1,11 +1,12 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { AmountInput } from "@/components/ui/amount-input";
-import { Field, Input, Select, Textarea } from "@/components/ui/field";
+import { Field, Input, Textarea } from "@/components/ui/field";
 import { DatePicker } from "@/components/calendar/date-picker";
 import { useProblem, type FieldRules } from "@/components/problem-dialog";
 import { projectInputProblem } from "@/lib/projects/rules";
@@ -92,14 +93,7 @@ export function ProjectFormModal({ title, projectId, initial, options, onClose, 
           <Input name="code" value={form.code} onChange={(e) => set("code", e.target.value)} placeholder="KRR-01" maxLength={30} />
         </Field>
         <Field label="Customer" hint="Who the project is for. Optional.">
-          <Select value={form.customerId} onChange={(e) => set("customerId", e.target.value)}>
-            <option value="">No customer</option>
-            {options.customers.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </Select>
+          <SearchSelect value={form.customerId} options={options.customers} blank="No customer" onChange={(id) => set("customerId", id)} />
         </Field>
         <Field label="Start date" required>
           <DatePicker value={form.startDate} onChange={(v) => set("startDate", v)} max={form.endDate || undefined} />
@@ -128,14 +122,13 @@ export function ProjectFormModal({ title, projectId, initial, options, onClose, 
           <ul className="space-y-2">
             {rows.map((r) => (
               <li key={r.key} className="grid grid-cols-[minmax(0,1fr)_9rem_2rem] items-center gap-2">
-                <Select aria-label="Expense account" value={r.accountId} onChange={(e) => setRows((all) => all.map((x) => (x.key === r.key ? { ...x, accountId: e.target.value } : x)))}>
-                  <option value="">Choose an account</option>
-                  {options.accounts.map((a) => (
-                    <option key={a.id} value={a.id} disabled={chosen.has(a.id) && a.id !== r.accountId}>
-                      {a.code} {a.name}
-                    </option>
-                  ))}
-                </Select>
+                <SearchSelect
+                  aria-label="Expense account"
+                  value={r.accountId}
+                  options={options.accounts.map((a) => ({ id: a.id, code: a.code, name: a.name, disabled: chosen.has(a.id) && a.id !== r.accountId }))}
+                  placeholder="Choose an account"
+                  onChange={(accountId) => setRows((all) => all.map((x) => (x.key === r.key ? { ...x, accountId } : x)))}
+                />
                 <AmountInput aria-label="Budget amount" value={r.amount} onChange={(e) => setRows((all) => all.map((x) => (x.key === r.key ? { ...x, amount: e.target.value } : x)))} placeholder="0.00" />
                 <button type="button" aria-label="Remove this line" onClick={() => setRows((all) => all.filter((x) => x.key !== r.key))} className="flex h-8 w-8 items-center justify-center rounded-md text-ink-2 hover:bg-hover hover:text-ink">
                   <Trash2 size={14} />

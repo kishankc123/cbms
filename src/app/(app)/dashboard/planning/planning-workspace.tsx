@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
@@ -368,14 +369,7 @@ function EventModal({ event, others, vendors, openingCash, days, reserve, today,
               </Select>
             </Field>
             <Field label="Supplier (optional)">
-              <Select value={d.vendorId} onChange={(e) => set("vendorId", e.target.value)}>
-                <option value="">None</option>
-                {vendors.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name}
-                  </option>
-                ))}
-              </Select>
+              <SearchSelect value={d.vendorId} options={vendors} blank="None" onChange={(id) => set("vendorId", id)} />
             </Field>
             <Field label="Best estimate" required>
               <AmountInput type="number" min={0} step="0.01" value={d.estimate} onChange={(e) => set("estimate", e.target.value)} />

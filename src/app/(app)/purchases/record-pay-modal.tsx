@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useCallback, useEffect, useState } from "react";
 import { LedgerLinesField, PaymentModeSelect, useLedgerSplit } from "@/components/payment-mode-select";
 
@@ -143,14 +144,7 @@ export function RecordPayModal({
             Supplier{" "}
             {partial ? <span className="text-red-600">(required — the balance is owed to the supplier)</span> : <span className="text-gray-400">(optional when paid in full)</span>}
           </label>
-          <select value={vendorId} onChange={(e) => setVendorId(e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full">
-            <option value="">Select supplier</option>
-            {allVendors.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name}
-              </option>
-            ))}
-          </select>
+          <SearchSelect aria-label="Supplier" value={vendorId} options={allVendors} placeholder="Select supplier" onChange={setVendorId} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full" />
         </div>
 
         {selectedVendor && (

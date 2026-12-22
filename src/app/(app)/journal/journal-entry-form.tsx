@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -11,8 +12,9 @@ import { DatePicker } from "@/components/calendar/date-picker";
 import { useProjectChoices } from "@/components/project-select";
 import { todayIso } from "@/lib/calendar";
 
+import { controlClass } from "@/components/ui/field";
 import { AmountInput } from "@/components/ui/amount-input";
-type Account = { id: string; code: string; name: string; category?: string };
+type Account = { id: string; code: string; name: string; category?: string; group: string | null };
 
 const EMPTY_ROW = { accountId: "", debitAmount: "", creditAmount: "", projectId: "" };
 const cents = (n: number) => Math.round(n * 100);
@@ -98,6 +100,7 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
         </div>
       </div>
 
+      <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead className="text-left text-xs text-ink-2 [&_th]:whitespace-nowrap [&_th]:border-b [&_th]:border-line [&_th]:bg-app">
           <tr>
@@ -111,44 +114,45 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
           {rows.map((row, i) => (
             <tr key={i}>
               <td className="py-1 pr-2">
-                <select aria-label={`Line ${i + 1} account`} data-field={`acct${i}`} value={row.accountId} onChange={(e) => updateRow(i, "accountId", e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full">
-                  <option value="">Select account</option>
-                  {accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.code} — {a.name}
-                    </option>
-                  ))}
-                </select>
+                <SearchSelect
+                  aria-label={`Line ${i + 1} account`}
+                  data-field={`acct${i}`}
+                  value={row.accountId}
+                  options={accounts}
+                  placeholder="Type a name or code"
+                  className={`${controlClass} w-full min-w-48`}
+                  onChange={(id) => {
+                    updateRow(i, "accountId", id);
+                    // On to the amount.
+                    if (id) document.querySelector<HTMLElement>(`[data-field="debit${i}"]`)?.focus();
+                  }}
+                />
               </td>
               <td className="py-1 pr-2">
-                <AmountInput bare aria-label={`Line ${i + 1} debit`} data-field={`debit${i}`} type="number" step="0.01" min="0" value={row.debitAmount} onChange={(e) => updateRow(i, "debitAmount", e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full" />
+                <AmountInput bare aria-label={`Line ${i + 1} debit`} data-field={`debit${i}`} type="number" step="0.01" min="0" value={row.debitAmount} onChange={(e) => updateRow(i, "debitAmount", e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full min-w-24" />
               </td>
               <td className="py-1 pr-2">
-                <AmountInput bare aria-label={`Line ${i + 1} credit`} type="number" step="0.01" min="0" value={row.creditAmount} onChange={(e) => updateRow(i, "creditAmount", e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full" />
+                <AmountInput bare aria-label={`Line ${i + 1} credit`} type="number" step="0.01" min="0" value={row.creditAmount} onChange={(e) => updateRow(i, "creditAmount", e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full min-w-24" />
               </td>
               {showProjects && (
                 <td className="py-1 pl-2">
-                  <select
+                  <SearchSelect
                     aria-label={`Line ${i + 1} project`}
                     value={takesProject(row.accountId) ? row.projectId : ""}
                     disabled={!takesProject(row.accountId)}
                     title={takesProject(row.accountId) ? undefined : "Only income and expense lines can belong to a project"}
-                    onChange={(e) => updateRow(i, "projectId", e.target.value)}
-                    className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full"
-                  >
-                    <option value="">No project</option>
-                    {projectChoices?.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                    options={projectChoices ?? []}
+                    blank="No project"
+                    onChange={(id) => updateRow(i, "projectId", id)}
+                    className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full min-w-36"
+                  />
                 </td>
               )}
             </tr>
           ))}
         </tbody>
       </table>
+      </div>
 
       <div className="flex items-center justify-between">
         <button type="button" onClick={() => setRows((prev) => [...prev, { ...EMPTY_ROW }])} className="text-sm text-gray-600 hover:text-gray-900">

@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -152,14 +153,7 @@ export function ImportItems() {
             </Select>
           </Field>
           <Field label="Pay from, when the file names no account">
-            <Select value={settings.defaultAccountId ?? ""} onChange={(e) => change({ defaultAccountId: e.target.value || null })}>
-              <option value="">No default account</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </Select>
+            <SearchSelect value={settings.defaultAccountId ?? ""} options={accounts} blank="No default account" onChange={(id) => change({ defaultAccountId: id || null })} />
           </Field>
           {purchaseGroups.length > 0 && (
             <Field label="Purchase group, when the file names none">

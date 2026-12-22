@@ -4,6 +4,7 @@ import { clampToBooksStart, getBooksStart } from "@/lib/ledger/books-start";
 import { BooksStartNote } from "../books-start-note";
 import { db } from "@/db";
 import { accounts } from "@/db/schema";
+import { withAccountGroups } from "@/lib/search-options";
 import { requireTenantSession } from "@/lib/session";
 import { generalLedger } from "@/lib/ledger/reports";
 import { todayIso, validateADDate } from "@/lib/calendar";
@@ -31,7 +32,7 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
   const from = span.from;
 
   const list = await db
-    .select({ id: accounts.id, code: accounts.code, name: accounts.name, subCategory: accounts.subCategory })
+    .select({ id: accounts.id, code: accounts.code, name: accounts.name, category: accounts.category, subCategory: accounts.subCategory, parentAccountId: accounts.parentAccountId })
     .from(accounts)
     .where(and(eq(accounts.tenantId, session.tenantId), eq(accounts.isActive, true)))
     .orderBy(asc(accounts.code));
@@ -49,7 +50,7 @@ export default async function LedgerPage({ searchParams }: { searchParams: Promi
       </div>
       <BooksStartNote date={booksStart} calendar={session.calendar} clamped={span.clamped} beforeBooks={span.beforeBooks} />
       <LedgerView
-        accounts={list}
+        accounts={withAccountGroups(list).map((a) => ({ id: a.id, code: a.code, name: a.name, group: a.group }))}
         accountId={accountId}
         from={from}
         to={to}

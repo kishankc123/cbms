@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { adjustStock } from "./actions";
@@ -156,14 +157,7 @@ function AdjustForm({ items, units, onFinished }: { items: ItemOption[]; units: 
         </div>
         <div>
           <label className="mb-1 block text-xs text-gray-500">Item</label>
-          <select data-field="item" value={itemId} onChange={(e) => handleItemChange(e.target.value)} className={inputCls}>
-            <option value="">Select item</option>
-            {itemsInUnit.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.name}
-              </option>
-            ))}
-          </select>
+          <SearchSelect data-field="item" aria-label="Item" value={itemId} options={itemsInUnit} placeholder="Select item" onChange={handleItemChange} className={inputCls} />
         </div>
         {item && (
           <p className="col-span-2 -mt-2 text-xs text-gray-500">

@@ -1,10 +1,11 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
-import { Input, Select } from "@/components/ui/field";
+import { controlClass, Input, Select } from "@/components/ui/field";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useProblem } from "@/components/problem-dialog";
@@ -98,16 +99,14 @@ export function AssignView({ projects, calendar }: { projects: Project[]; calend
         </label>
         <label className="text-xs text-ink-2">
           Show
-          <Select value={show} onChange={(e) => setShow(e.target.value)} className="mt-1 w-52">
-            <option value="none">Not assigned to a project</option>
-            <option value="any">Assigned to any project</option>
-            <option value="all">All</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </Select>
+          <SearchSelect
+            aria-label="Show"
+            value={show}
+            clearable={false}
+            options={[{ id: "none", name: "Not assigned to a project" }, { id: "any", name: "Assigned to any project" }, { id: "all", name: "All" }, ...projects.map((p) => ({ id: p.id, name: p.name, group: "Projects" }))]}
+            onChange={setShow}
+            className={`${controlClass} mt-1 w-52`}
+          />
         </label>
         <label className="text-xs text-ink-2">
           From
@@ -190,14 +189,7 @@ export function AssignView({ projects, calendar }: { projects: Project[]; calend
               </p>
               <label className="text-xs text-ink-2">
                 Assign to
-                <Select value={target} onChange={(e) => setTarget(e.target.value)} className="mt-1 w-56">
-                  <option value="">No project (take off)</option>
-                  {openProjects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </Select>
+                <SearchSelect aria-label="Assign to" value={target} options={openProjects} blank="No project (take off)" onChange={setTarget} className={`${controlClass} mt-1 w-56`} />
               </label>
               <label className="text-xs text-ink-2">
                 Reason (optional)

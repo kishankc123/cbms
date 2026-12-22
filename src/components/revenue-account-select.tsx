@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useEffect, useState } from "react";
 import { getRevenueAccountOptions } from "@/app/(app)/sales/actions";
 
@@ -33,38 +34,12 @@ export function RevenueAccountSelect({ value, onChange, className, blankLabel }:
     };
   }, []);
 
-  const grouped = new Map<string, Option[]>();
-  for (const o of options) grouped.set(o.group ?? "", [...(grouped.get(o.group ?? "") ?? []), o]);
   // A saved account that can't be chosen any more (it now has sub-groups): said once the current list is in.
   const stale = loaded && value !== "" && !options.some((o) => o.id === value);
 
   return (
     <>
-      <select value={value} onChange={(e) => onChange(e.target.value)} className={className}>
-        <option value="">{blankLabel}</option>
-        {stale && (
-          <option value={value} disabled>
-            Choose a sub-group
-          </option>
-        )}
-        {[...grouped.entries()].map(([group, list]) =>
-          group ? (
-            <optgroup key={group} label={group}>
-              {list.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.code} — {a.name}
-                </option>
-              ))}
-            </optgroup>
-          ) : (
-            list.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.code} — {a.name}
-              </option>
-            ))
-          )
-        )}
-      </select>
+      <SearchSelect aria-label="Revenue account" value={value} onChange={onChange} className={className} options={options} blank={stale ? undefined : blankLabel} placeholder="Choose a sub-group" />
       {stale && <p className="mt-1 text-xs text-[var(--warning-text)]">The account this was booked to now has sub-groups. Choose one of them, or leave it blank to use the default.</p>}
     </>
   );

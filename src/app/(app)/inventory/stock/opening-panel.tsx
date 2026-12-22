@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -465,12 +466,7 @@ function AddProducts({ items, units, disabled }: { items: ItemOption[]; units: U
         </div>
         <div className="col-span-2">
           <label className="mb-1 block text-xs text-gray-500">Product</label>
-          <select data-field="item" value={itemId} disabled={disabled} onChange={(e) => handleItem(e.target.value)} className={inputCls}>
-            <option value="">Search / select product</option>
-            {available.map((i) => (
-              <option key={i.id} value={i.id}>{i.name}</option>
-            ))}
-          </select>
+          <SearchSelect data-field="item" aria-label="Product" value={itemId} disabled={disabled} options={available} placeholder="Select product" onChange={handleItem} className={inputCls} />
         </div>
         <div>
           <label className="mb-1 block text-xs text-gray-500">Quantity</label>

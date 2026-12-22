@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useConfirmYear } from "@/components/fiscal-years-provider";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -545,14 +546,7 @@ function PaymentForm({
             {config.needsCustomer && (
               <div>
                 <label className="block text-xs text-gray-500 mb-1">Customer</label>
-                <select data-field="customer" value={customerId} onChange={(e) => setCustomerId(e.target.value)} className={fieldErrors.customerId ? inputErrCls : inputCls}>
-                  <option value="">Select customer</option>
-                  {formOptions.customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                <SearchSelect data-field="customer" aria-label="Customer" value={customerId} options={formOptions.customers} placeholder="Select customer" onChange={setCustomerId} className={fieldErrors.customerId ? inputErrCls : inputCls} />
                 {paymentType === "customer_refund" && refundable && (
                   <p className="mt-1 text-xs text-gray-500">
                     Can be refunded: {fmt(refundable.total)}
@@ -563,14 +557,7 @@ function PaymentForm({
             {config.needsEmployee && (
               <div>
                 <label className="block text-xs text-gray-500 mb-1">Employee</label>
-                <select data-field="employee" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} className={fieldErrors.employeeId ? inputErrCls : inputCls}>
-                  <option value="">Select employee</option>
-                  {formOptions.employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.name}
-                    </option>
-                  ))}
-                </select>
+                <SearchSelect data-field="employee" aria-label="Employee" value={employeeId} options={formOptions.employees} placeholder="Select employee" onChange={setEmployeeId} className={fieldErrors.employeeId ? inputErrCls : inputCls} />
                 {paymentType === "salary_payment" &&
                   owed !== null &&
                   (() => {
@@ -612,14 +599,7 @@ function PaymentForm({
             {(config.needsVendor || config.optionalVendor) && (
               <div>
                 <label className="block text-xs text-gray-500 mb-1">Supplier{config.optionalVendor ? " (optional)" : ""}</label>
-                <select data-field="vendor" value={vendorId} onChange={(e) => setVendorId(e.target.value)} className={fieldErrors.vendorId ? inputErrCls : inputCls}>
-                  <option value="">{config.optionalVendor ? "No supplier" : "Select supplier"}</option>
-                  {formOptions.vendors.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ))}
-                </select>
+                <SearchSelect data-field="vendor" aria-label="Supplier" value={vendorId} options={formOptions.vendors} blank={config.optionalVendor ? "No supplier" : undefined} placeholder="Select supplier" onChange={setVendorId} className={fieldErrors.vendorId ? inputErrCls : inputCls} />
               </div>
             )}
             {config.optionalOtherParty && (
@@ -652,16 +632,15 @@ function PaymentForm({
             {config.showCategoryAccount && !taxItem && (
               <div>
                 <label className="block text-xs text-gray-500 mb-1">Classification Account</label>
-                <select data-field="category" value={categoryAccountId} onChange={(e) => setCategoryAccountId(e.target.value)} className={inputCls}>
-                  <option value="">
-                    {paymentType === "tax_payment" ? "Default: Tax Payable" : direction === "money_in" ? "Default: Other Income" : "Default: Miscellaneous Expense"}
-                  </option>
-                  {(paymentType === "tax_payment" ? formOptions.taxAccounts : direction === "money_in" ? formOptions.incomeAccounts : formOptions.expenseAccounts).map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.code} — {a.name}
-                    </option>
-                  ))}
-                </select>
+                <SearchSelect
+                  data-field="category"
+                  aria-label="Classification Account"
+                  value={categoryAccountId}
+                  options={paymentType === "tax_payment" ? formOptions.taxAccounts : direction === "money_in" ? formOptions.incomeAccounts : formOptions.expenseAccounts}
+                  blank={paymentType === "tax_payment" ? "Default: Tax Payable" : direction === "money_in" ? "Default: Other Income" : "Default: Miscellaneous Expense"}
+                  onChange={setCategoryAccountId}
+                  className={inputCls}
+                />
               </div>
             )}
 
@@ -721,14 +700,7 @@ function PaymentForm({
             {config.showTransferTo && (
               <div>
                 <label className="block text-xs text-gray-500 mb-1">To Account</label>
-                <select data-field="transferTo" value={transferToAccountId} onChange={(e) => setTransferToAccountId(e.target.value)} disabled={lockedRecon} className={fieldErrors.transferToAccountId ? inputErrCls : inputCls}>
-                  <option value="">Select account</option>
-                  {flatAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
+                <SearchSelect data-field="transferTo" aria-label="To Account" value={transferToAccountId} options={flatAccounts.map((a) => ({ id: a.id, name: a.label }))} placeholder="Select account" onChange={setTransferToAccountId} disabled={lockedRecon} className={fieldErrors.transferToAccountId ? inputErrCls : inputCls} />
               </div>
             )}
             {paymentMethod === "cheque" && (

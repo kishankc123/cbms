@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ShoppingCart } from "lucide-react";
@@ -132,14 +133,7 @@ export function BillsTable({
           <span className="text-xs text-ink-2">To</span>
           <DatePicker value={q.to} onChange={(to) => show({ to })} className={`${controlClass} w-40`} />
         </div>
-        <Select aria-label="Supplier" value={q.pickId} onChange={(e) => show({ pickId: e.target.value })} className="w-44">
-          <option value="">All suppliers</option>
-          {vendors.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.name}
-            </option>
-          ))}
-        </Select>
+        <SearchSelect aria-label="Supplier" value={q.pickId} options={vendors} blank="All suppliers" onChange={(pickId) => show({ pickId })} className={`${controlClass} w-44`} />
         <Select aria-label="Status" value={q.state} onChange={(e) => show({ state: e.target.value as Query["state"] })} className="w-36">
           {STATUS_OPTIONS.map((s) => (
             <option key={s.value} value={s.value}>

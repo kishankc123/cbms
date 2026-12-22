@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
@@ -138,14 +139,7 @@ function AddAdjustment({ runId, employees, onClose }: { runId: string; employees
     >
       <div className="space-y-3">
         <Field label="Employee" required>
-          <Select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
-            <option value="">Choose an employee</option>
-            {employees.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.name}
-              </option>
-            ))}
-          </Select>
+          <SearchSelect value={employeeId} options={employees} placeholder="Choose an employee" onChange={setEmployeeId} />
         </Field>
         <Field label="What is it" required>
           <Select value={direction} onChange={(e) => setDirection(e.target.value as "allowance" | "deduction")}>

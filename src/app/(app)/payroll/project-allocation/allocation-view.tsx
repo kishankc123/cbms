@@ -1,12 +1,12 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { PageHeader } from "@/components/ui/page-header";
-import { Select } from "@/components/ui/field";
 import { AmountInput } from "@/components/ui/amount-input";
 import { DatePicker } from "@/components/calendar/date-picker";
 import { useProblem } from "@/components/problem-dialog";
@@ -130,15 +130,13 @@ export function AllocationView({ rows, projects, canEdit, today, calendar }: { r
             <ul className="space-y-2">
               {parts.map((p) => (
                 <li key={p.key} className="grid grid-cols-[minmax(0,1fr)_6rem_2rem] items-center gap-2">
-                  <Select aria-label="Project" value={p.projectId} onChange={(e) => setParts((all) => all.map((x) => (x.key === p.key ? { ...x, projectId: e.target.value } : x)))}>
-                    <option value="">Choose a project</option>
-                    {projects.map((pr) => (
-                      <option key={pr.id} value={pr.id} disabled={parts.some((x) => x.projectId === pr.id && x.key !== p.key)}>
-                        {pr.name}
-                        {pr.closed ? " (closed)" : ""}
-                      </option>
-                    ))}
-                  </Select>
+                  <SearchSelect
+                    aria-label="Project"
+                    value={p.projectId}
+                    options={projects.map((pr) => ({ id: pr.id, name: pr.closed ? `${pr.name} (closed)` : pr.name, disabled: parts.some((x) => x.projectId === pr.id && x.key !== p.key) }))}
+                    placeholder="Choose a project"
+                    onChange={(id) => setParts((all) => all.map((x) => (x.key === p.key ? { ...x, projectId: id } : x)))}
+                  />
                   <AmountInput aria-label="Share in percent" value={p.percent} onChange={(e) => setParts((all) => all.map((x) => (x.key === p.key ? { ...x, percent: e.target.value } : x)))} placeholder="%" />
                   <button type="button" aria-label="Remove this share" onClick={() => setParts((all) => all.filter((x) => x.key !== p.key))} className="flex h-8 w-8 items-center justify-center rounded-md text-ink-2 hover:bg-hover hover:text-ink">
                     <Trash2 size={14} />

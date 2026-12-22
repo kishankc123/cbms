@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchSelect } from "@/components/ui/search-select";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { listPayments, getPaymentSummary, exportPaymentsCsv, getPaymentFormOptions, type PaymentListFilters } from "./actions";
@@ -248,14 +249,7 @@ export function PaymentsWorkspace({
             </option>
           ))}
         </Select>
-        <Select aria-label="Account" value={accountId} onChange={(e) => setAccountId(e.target.value)} className="w-44">
-          <option value="">All accounts</option>
-          {flatAccounts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.label}
-            </option>
-          ))}
-        </Select>
+        <SearchSelect aria-label="Account" value={accountId} options={flatAccounts.map((a) => ({ id: a.id, name: a.label }))} blank="All accounts" onChange={setAccountId} className={`${controlClass} w-44`} />
         <Select aria-label="Party" value={partyType} onChange={(e) => setPartyType(e.target.value as typeof partyType)} className="w-32">
           <option value="all">All parties</option>
           <option value="customer">Customer</option>
