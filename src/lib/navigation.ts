@@ -1,4 +1,4 @@
-import { hasPermission, PERMISSION_CATALOG, reportKey, type Permissions } from "@/lib/permissions";
+import { DASHBOARD_TABS, hasPermission, PERMISSION_CATALOG, reportKey, type Permissions } from "@/lib/permissions";
 import type { NavIconKey } from "@/components/shell/icons";
 
 // The side menu and who sees what in it. The sidebar, the role screen's "This person's menu" and the first page after signing in all read it from
@@ -180,8 +180,9 @@ const NAV: NavEntry[] = [
 ];
 
 // Which permission's View each sidebar entry needs (children inherit their parent's unless listed); a list needs every one of them. "admin" means Owner
-// or Administrator only, and "reports" any one report.
+// or Administrator only, "reports" any one report, and "dashboard" any one of its tabs (/dashboard sends a person on to the first tab they have).
 const NAV_ACCESS: Record<string, string | string[]> = {
+  ...Object.fromEntries(DASHBOARD_TABS.map((t) => [t.href, t.key])),
   "/dashboard": "dashboard",
   "/chart-of-accounts": "chart_of_accounts",
   "/customers": "sales",
@@ -217,10 +218,14 @@ const REPORT_KEYS = PERMISSION_CATALOG.filter((m) => m.section === "reports").ma
 
 type Who = { role: string; permissions: Permissions };
 
+/** The dashboard tabs this person may open, in order. Compliance is not among them: it comes with its own module. */
+export const dashboardTabs = (who: Who) => DASHBOARD_TABS.filter((t) => hasPermission(who.role, who.permissions, t.key, "view"));
+
 function passes(who: Who, access: string | string[] | undefined): boolean {
   if (!access) return true;
   if (Array.isArray(access)) return access.every((a) => passes(who, a));
   if (access === "admin") return who.role === "owner" || who.role === "admin";
+  if (access === "dashboard") return dashboardTabs(who).length > 0;
   if (access === "reports") return REPORT_KEYS.some((k) => hasPermission(who.role, who.permissions, k, "view"));
   return hasPermission(who.role, who.permissions, access, "view");
 }

@@ -6,6 +6,7 @@ import type { DateRange } from "@/lib/calendar";
 import { requireTenantSession, can } from "@/lib/session";
 import { todayIso } from "@/lib/calendar";
 import { complianceSummary } from "@/lib/dashboard/aggregates";
+import { dashboardTabs } from "@/lib/navigation";
 import { DashboardTabs } from "./dashboard-tabs";
 import { DashboardPeriod } from "./dashboard-period";
 
@@ -37,7 +38,7 @@ export async function DashboardHeader({ name, activeFiscalYear, from, to, fiscal
         )}
       </div>
       <div className="mb-4 flex flex-col gap-2 border-b border-line sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-        <DashboardTabs compliance={compliance} only={can(session, "dashboard", "view") ? undefined : "compliance"} />
+        <DashboardTabs tabs={dashboardTabs(session).map((t) => ({ href: t.href, label: t.label }))} compliance={compliance} />
         {from && to && (
           <div className="order-first sm:order-none sm:pb-1">
             <DashboardPeriod from={from} to={to} fiscal={fiscal ?? null} />

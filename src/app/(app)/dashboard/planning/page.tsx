@@ -9,7 +9,7 @@ import { DashboardHeader } from "../dashboard-header";
 import { PlanningWorkspace } from "./planning-workspace";
 
 export default async function PlanningTab({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const denied = (await guardView("dashboard")) ?? (await guardView("chart_of_accounts"));
+  const denied = await guardView("dashboard:planning");
   if (denied) return denied;
   const session = await requireTenantSession();
   const user = await requireUserSession();

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { PERMISSION_CATALOG, isKnownAction, reportKey, type PermissionAction } from "./permissions";
+import { DASHBOARD_TABS, PERMISSION_CATALOG, isKnownAction, reportKey, type PermissionAction } from "./permissions";
 import { REPORT_CATALOG } from "@/app/(app)/reports/report-catalog";
 
 // Fails when a page or a server action is added without a permission check. This is what stops the next screen
@@ -126,6 +126,10 @@ describe("every check names a permission that exists", () => {
       for (const m of s.matchAll(/guardView\(("[^)]*)\)/g)) for (const k of m[1].matchAll(/"([^"]+)"/g)) if (!isKnownAction(k[1], "view")) unknown.push(`${rel(file)}: ${k[1]}`);
     }
     expect(unknown).toEqual([]);
+  });
+
+  it("each dashboard tab checks its own tick", () => {
+    for (const t of DASHBOARD_TABS) expect(read(path.join(SRC, `app/(app)${t.href}/page.tsx`)), t.href).toMatch(new RegExp(`(guardView\\(|can\\(session, )"${t.key}"`));
   });
 
   it("each report has its own tick, checks it, and is listed on the Reports page", () => {

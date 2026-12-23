@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AccessLink } from "@/components/access";
 import { guardView } from "@/components/page-guard";
 import { requireTenantSession, requireUserSession } from "@/lib/session";
 import { validateADDate, todayIso } from "@/lib/calendar";
@@ -16,7 +17,7 @@ import { D } from "@/components/calendar/date-text";
 const asIso = (v: string | string[] | undefined) => (typeof v === "string" && validateADDate(v) ? v : null);
 
 export default async function UpcomingTab({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const denied = (await guardView("dashboard")) ?? (await guardView("chart_of_accounts"));
+  const denied = await guardView("dashboard:upcoming");
   if (denied) return denied;
   const session = await requireTenantSession();
   const user = await requireUserSession();
@@ -89,9 +90,9 @@ export default async function UpcomingTab({ searchParams }: { searchParams: Prom
             <div className="mb-4">
               <div className="mb-2 flex items-baseline justify-between gap-2">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-2">Cheques held from customers</h3>
-                <Link href="/payments/cheques-received" className="text-xs font-medium text-accent-text hover:underline">
+                <AccessLink hideIfBlocked href="/payments/cheques-received" className="text-xs font-medium text-accent-text hover:underline">
                   See all →
-                </Link>
+                </AccessLink>
               </div>
               <ul className="divide-y divide-[var(--border)] border-y border-line">
                 {held.slice(0, 5).map((c) => {
@@ -128,9 +129,9 @@ export default async function UpcomingTab({ searchParams }: { searchParams: Prom
             <div className="mb-4">
               <div className="mb-2 flex items-baseline justify-between gap-2">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-2">Cheques waiting to clear</h3>
-                <Link href="/payments/cheques" className="text-xs font-medium text-accent-text hover:underline">
+                <AccessLink hideIfBlocked href="/payments/cheques" className="text-xs font-medium text-accent-text hover:underline">
                   See all →
-                </Link>
+                </AccessLink>
               </div>
               <ul className="divide-y divide-[var(--border)] border-y border-line">
                 {cheques.slice(0, 5).map((c) => (

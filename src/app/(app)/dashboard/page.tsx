@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { NoAccess } from "@/components/page-guard";
-import { canOpenHref, firstPage, visibleNav } from "@/lib/navigation";
+import { canOpenHref, dashboardTabs, firstPage, visibleNav } from "@/lib/navigation";
 import { getTrackInventory } from "@/lib/inventory/stock";
 import { projectsEnabled } from "@/lib/projects/tags";
 import { Suspense } from "react";
@@ -39,8 +39,10 @@ const NEEDS_ATTENTION_TONE: Record<"critical" | "action", { tone: StatusTone; la
 
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const session = await requireTenantSession();
-  // Signing in lands here: a role without the Dashboard starts on the first page of its own menu instead.
-  if (!can(session, "dashboard", "view")) {
+  // Signing in lands here: a role without the Overview starts on the first tab it has, and one without any on the first page of its own menu.
+  if (!can(session, "dashboard:overview", "view")) {
+    const [tab] = dashboardTabs(session);
+    if (tab) redirect(tab.href);
     const first = firstPage(visibleNav(session, { trackInventory: await getTrackInventory(session.tenantId), projectsOn: await projectsEnabled(session.tenantId) }));
     if (first) redirect(first);
     return <NoAccess />;
@@ -59,13 +61,12 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   // range's `to`, which for the default "whole fiscal year" range can be far in the future.
   const asOf = asIso(sp.to) ?? fiscalYearDefaultAsOf(activeFiscalYear);
 
-  const canViewLedger = can(session, "chart_of_accounts", "view");
   const canViewCompliance = can(session, "compliance", "view");
 
   // Revenue, cost of goods sold, expenses and profit with their comparisons and expectation. (Cash has its own tabs: Cash flow, Forecast and Planning.)
   const [perf, attention, compliance] = await Promise.all([
-    canViewLedger ? loadPerformance(session.tenantId, { from, to }, session.calendar, today) : Promise.resolve(null),
-    canViewLedger ? needsAttention(session.tenantId, asOf) : Promise.resolve(null),
+    loadPerformance(session.tenantId, { from, to }, session.calendar, today),
+    needsAttention(session.tenantId, asOf),
     canViewCompliance ? complianceSummary(session.tenantId, today) : Promise.resolve(null),
   ]);
   const qs = rangeQs(from, to);
@@ -74,22 +75,20 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     <div className="space-y-5">
       <DashboardHeader name={user.name ?? ""} activeFiscalYear={activeFiscalYear} from={from} to={to} fiscal={fiscal} />
 
-      {perf && (
-        <PerformanceSection
-          perf={perf}
-          qs={qs}
-          afterCards={
-            can(session, "sales", "view") && (
-              // Loaded on its own, so the cards and the chart don't wait for it.
-              <Suspense key={qs} fallback={<SalesPaidPlaceholder />}>
-                <SalesPaidPanel tenantId={session.tenantId} from={from} to={to} qs={qs} />
-              </Suspense>
-            )
-          }
-        />
-      )}
+      <PerformanceSection
+        perf={perf}
+        qs={qs}
+        afterCards={
+          can(session, "sales", "view") && (
+            // Loaded on its own, so the cards and the chart don't wait for it.
+            <Suspense key={qs} fallback={<SalesPaidPlaceholder />}>
+              <SalesPaidPanel tenantId={session.tenantId} from={from} to={to} qs={qs} />
+            </Suspense>
+          )
+        }
+      />
 
-      {attention && attention.length > 0 && (
+      {attention.length > 0 && (
         <section>
           <h2 className="mb-2 text-sm font-semibold text-ink">Needs attention</h2>
           <ul className="divide-y divide-[var(--border)] border-y border-line">

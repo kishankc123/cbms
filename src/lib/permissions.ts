@@ -23,9 +23,11 @@ export type PermissionModule = {
   group?: string;
   /**
    * For a screen that used to be allowed by a wider module: a role saved before the screen had its own tick follows that module, so splitting a module
-   * never changes what anybody can do. "everyone" is for a screen that used to be open to all.
+   * never changes what anybody can do.
    */
   follows?: string;
+  /** For a role saved before the screen had its own tick: an older tick, no longer offered, that also had to be on. A role that never recorded it had it. */
+  retiredTick?: string;
   /** Another permission this one is no use without: it is refused until that one is ticked too. */
   alsoNeeds?: { module: string; action: PermissionAction | ExtraPermission; label: string };
   /** The screen it is reached from, whose View comes with it. */
@@ -108,8 +110,21 @@ const REPORT_MODULES: PermissionModule[] = REPORTS.flatMap((g) =>
   }))
 );
 
+/**
+ * The dashboard's tabs, in the order they are shown. They used to share one Dashboard tick, and also needed Chart of Accounts. (The Compliance tab is not
+ * here: it comes with the Compliance module.)
+ */
+export const DASHBOARD_TABS = [
+  { key: "dashboard:overview", href: "/dashboard", label: "Overview", description: "Revenue, purchases, expenses and net profit" },
+  { key: "dashboard:cash_flow", href: "/dashboard/cash-flow", label: "Cash flow", description: "Money in and out, and cash and bank balances" },
+  { key: "dashboard:upcoming", href: "/dashboard/upcoming", label: "Upcoming", description: "Who owes you and whom you owe, by name" },
+  { key: "dashboard:forecast", href: "/dashboard/forecast", label: "Forecast", description: "Expected cash, including total salaries" },
+  { key: "dashboard:planning", href: "/dashboard/planning", label: "Planning", description: "Planned spending against expected cash" },
+  { key: "dashboard:cash_cycle", href: "/dashboard/cash-cycle", label: "Cash cycle", description: "Days to collect, hold stock and pay suppliers" },
+] as const;
+
 export const PERMISSION_CATALOG: PermissionModule[] = [
-  { key: "dashboard", label: "Dashboard", description: "The first screen after signing in; its figures also need Chart of Accounts", actions: ["view"], follows: "everyone" },
+  ...DASHBOARD_TABS.map((t): PermissionModule => ({ key: t.key, label: t.label, description: t.description, actions: ["view"], section: "dashboard", follows: "chart_of_accounts", retiredTick: "dashboard" })),
   { key: "sales", label: "Sales & Customers", description: "Invoices, sales returns and customers", actions: ["view", "create", "edit", "void", "delete"], help: { void: "Void invoices and sales returns", delete: "Delete customers" } },
   { key: "purchases", label: "Purchases", description: "Bills and purchase returns", actions: ["view", "create", "edit", "void"], help: { void: "Void bills and purchase returns" } },
   { key: "suppliers", label: "Supplier list and ledgers", description: "The suppliers, what is owed to each and their transaction history", section: "suppliers", follows: "purchases", actions: ["view", "create", "edit", "delete"], help: { create: "Also adds a supplier from inside a purchase or expense form", delete: "Delete suppliers" } },
@@ -131,7 +146,7 @@ export const PERMISSION_CATALOG: PermissionModule[] = [
     extras: [{ key: "view_salary", label: "See salary amounts", help: "See and change what people are paid: salaries, salary sheets, salary components and the payroll reports", staffDefault: false }],
   },
   { key: "bank_reconciliation", label: "Bank Reconciliation", description: "Bank accounts and reconciliations", actions: ["view", "create", "edit"] },
-  { key: "chart_of_accounts", label: "Chart of Accounts & Journal", description: "Accounts, manual journal entries and the Dashboard's figures", actions: ["view", "create", "edit", "void", "delete"], help: { edit: "Change accounts and manual journal entries", void: "Reverse journal entries", delete: "Delete accounts" } },
+  { key: "chart_of_accounts", label: "Chart of Accounts & Journal", description: "Accounts and manual journal entries", actions: ["view", "create", "edit", "void", "delete"], help: { edit: "Change accounts and manual journal entries", void: "Reverse journal entries", delete: "Delete accounts" } },
   { key: "compliance", label: "Compliance", description: "Tax, statutory items, calendar and penalties", actions: ["view", "create", "edit", "void", "delete"], help: { void: "Void tax charges", delete: "Delete calendar and statutory items" } },
   { key: "audit", label: "Audit", description: "Audit rules, exceptions and period locking", actions: ["view", "create", "edit", "delete"], help: { delete: "Delete audit rules" } },
   ...REPORT_MODULES,
@@ -140,6 +155,7 @@ export const PERMISSION_CATALOG: PermissionModule[] = [
 
 /** The modules of the role screen that open up into several screens. Every other module is one row of its own. */
 const SECTION_LABELS: Record<string, { label: string; description: string }> = {
+  dashboard: { label: "Dashboard", description: "Choose which tabs this role can open; the Compliance tab comes with Compliance" },
   suppliers: { label: "Suppliers", description: "Suppliers and the checking of their statements" },
   expenses: { label: "Expenses", description: "One-off and recurring expenses, and the import" },
   reports: { label: "Reports", description: "Choose a whole group or single reports" },
@@ -183,7 +199,10 @@ function allows(p: Permissions, module: string, action: PermissionAction | Extra
   const row = p[module];
   if (def?.alsoNeeds && !allows(p, def.alsoNeeds.module, def.alsoNeeds.action)) return false;
   // A screen the role never recorded (it was saved before the screen had its own tick) follows the module that used to allow it.
-  if (!row && def?.follows) return ticksOf(def).includes(action) && (def.follows === "everyone" || allows(p, def.follows, action));
+  if (!row && def?.follows) {
+    const retired = def.retiredTick ? p[def.retiredTick] : undefined;
+    return ticksOf(def).includes(action) && (!retired || Boolean(retired.view)) && allows(p, def.follows, action);
+  }
   // A special permission a role never recorded follows the module's View.
   if (row?.[action] === undefined && def?.extras?.some((e) => e.key === action)) return Boolean(row?.view);
   return Boolean(row?.[action]);
@@ -245,8 +264,8 @@ export function withTicks(p: Permissions, ticks: Tick[], on: boolean): Permissio
   return out;
 }
 
-/** Whether the role can do anything. The Dashboard alone doesn't count: without another tick it has nothing to show. */
-export const allowsSomething = (p: Permissions) => Object.entries(p).some(([key, row]) => key !== "dashboard" && Object.values(row).some(Boolean));
+/** Whether the role can do anything. */
+export const allowsSomething = (p: Permissions) => Object.values(p).some((row) => Object.values(row).some(Boolean));
 
 const ENTRY_MODULES = ["sales", "purchases", "expenses", "payments", "inventory"];
 

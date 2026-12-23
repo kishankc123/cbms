@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PERMISSION_CATALOG, allowsSomething, emptyPermissions, isKnownAction, permissionSections, sectionAccess, withTicks, accessSummary, defaultPermissionsFor, fullAccessPermissions, hasPermission, normalizePermissions, type Permissions } from "./permissions";
+import { DASHBOARD_TABS, PERMISSION_CATALOG, allowsSomething, emptyPermissions, isKnownAction, permissionSections, sectionAccess, withTicks, accessSummary, defaultPermissionsFor, fullAccessPermissions, hasPermission, normalizePermissions, type Permissions } from "./permissions";
 
 const can = (s: { role: string; permissions: Permissions }, module: string, action: "view" | "create" | "edit" | "void" | "delete") => hasPermission(s.role, s.permissions, module, action);
 const session = (role: string, permissions: Permissions) => ({ role, permissions });
@@ -124,9 +124,32 @@ describe("screens with their own tick", () => {
         }
       }
     }
-    // Everyone had the Dashboard.
-    expect(hasPermission("staff", {}, "dashboard", "view")).toBe(true);
-    expect(normalizePermissions({}).dashboard.view).toBe(true);
+  });
+
+  it("the dashboard's tabs: a role saved before them has them all or none, as its Dashboard tick and Chart of Accounts said", () => {
+    const old: [Permissions, boolean][] = [
+      [{ chart_of_accounts: { view: true } }, true], // from before the Dashboard had a tick at all
+      [{ chart_of_accounts: { view: true }, dashboard: { view: true } }, true],
+      [{ chart_of_accounts: { view: true }, dashboard: { view: false } }, false],
+      [{ chart_of_accounts: {}, dashboard: { view: true } }, false],
+      [{}, false],
+    ];
+    for (const [p, could] of old) {
+      for (const t of DASHBOARD_TABS) {
+        expect(hasPermission("staff", p, t.key, "view"), `${t.key} ${JSON.stringify(p)}`).toBe(could);
+        expect(hasPermission("staff", normalizePermissions(p), t.key, "view"), `${t.key} ${JSON.stringify(p)}, opened`).toBe(could);
+      }
+    }
+  });
+
+  it("a dashboard tab can be given on its own, without the accounts or the other tabs", () => {
+    const p = normalizePermissions(withTicks(emptyPermissions(), [{ module: "dashboard:upcoming", action: "view" }], true));
+    expect(DASHBOARD_TABS.filter((t) => hasPermission("staff", p, t.key, "view")).map((t) => t.label)).toEqual(["Upcoming"]);
+    expect(hasPermission("staff", p, "chart_of_accounts", "view")).toBe(false);
+    expect(allowsSomething(p)).toBe(true);
+    const without = normalizePermissions(withTicks(defaultPermissionsFor("staff"), [{ module: "dashboard:overview", action: "view" }], false));
+    expect(hasPermission("staff", without, "dashboard:overview", "view")).toBe(false);
+    expect(hasPermission("staff", without, "chart_of_accounts", "view")).toBe(true);
   });
 
   it("once ticked on its own, a screen no longer follows the module", () => {
@@ -177,7 +200,7 @@ describe("the role screen's ticks", () => {
     expect(sectionAccess(expenses, withTicks(emptyPermissions(), [{ module: "expenses", action: "create" }], true)).label).toBe("Limited: 2 of 9");
   });
 
-  it("the Dashboard on its own is not a role", () => {
+  it("nothing ticked is not a role", () => {
     expect(allowsSomething(normalizePermissions({}))).toBe(false);
     expect(allowsSomething(normalizePermissions({ audit: { view: true } }))).toBe(true);
   });

@@ -14,7 +14,7 @@ const asIso = (v: string | string[] | undefined) => (typeof v === "string" && va
 const isGrain = (v: string | string[] | undefined): v is Grain => v === "day" || v === "week" || v === "month";
 
 export default async function CashFlowTab({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const denied = (await guardView("dashboard")) ?? (await guardView("chart_of_accounts"));
+  const denied = await guardView("dashboard:cash_flow");
   if (denied) return denied;
   const session = await requireTenantSession();
   const user = await requireUserSession();

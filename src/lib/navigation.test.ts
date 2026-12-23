@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canOpenHref, firstPage, visibleNav } from "./navigation";
+import { canOpenHref, dashboardTabs, firstPage, visibleNav } from "./navigation";
 import { emptyPermissions, normalizePermissions, withTicks, type Permissions, type Tick } from "./permissions";
 
 const org = { trackInventory: true, projectsOn: true };
@@ -17,9 +17,20 @@ describe("the side menu", () => {
 
   it("is unchanged for a role saved before screens had their own ticks", () => {
     const old = { purchases: { view: true }, expenses: { view: true }, bank_reconciliation: { view: true } };
-    const menu = ["Dashboard", "Return: Purchase return", "Purchases: Consumable purchase, Stockable purchase", "Suppliers: Suppliers, Reconcile statements", "Expenses: One-off Expenses, Recurring Expenses", "Bank Reconciliation: Home, Bank accounts, Reports", "Reports: Daybook, Financial Reports"];
+    const menu = ["Return: Purchase return", "Purchases: Consumable purchase, Stockable purchase", "Suppliers: Suppliers, Reconcile statements", "Expenses: One-off Expenses, Recurring Expenses", "Bank Reconciliation: Home, Bank accounts, Reports", "Reports: Daybook, Financial Reports"];
     expect(labels(old)).toEqual(menu);
     expect(labels(normalizePermissions(old))).toEqual(menu);
+  });
+
+  it("shows the Dashboard to anyone with one of its tabs, and only those tabs", () => {
+    const p = ticks({ module: "dashboard:cash_flow", action: "view" }, { module: "dashboard:upcoming", action: "view" });
+    expect(labels(p)).toEqual(["Dashboard"]);
+    const who = { role: "staff", permissions: p };
+    expect(dashboardTabs(who).map((t) => t.href)).toEqual(["/dashboard/cash-flow", "/dashboard/upcoming"]);
+    expect(canOpenHref(who, "/dashboard/upcoming?show=overdue")).toBe(true);
+    expect(canOpenHref(who, "/dashboard/forecast")).toBe(false);
+    expect(canOpenHref(who, "/dashboard/compliance")).toBe(false);
+    expect(dashboardTabs({ role: "owner", permissions: {} })).toHaveLength(6);
   });
 
   it("shows an Owner everything, and users and roles only to an Owner or Administrator", () => {

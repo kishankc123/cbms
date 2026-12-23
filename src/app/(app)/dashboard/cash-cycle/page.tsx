@@ -13,7 +13,7 @@ import { money } from "../cash-sections";
 const days = (n: number | null) => (n === null ? "Not measurable" : `${n.toLocaleString(undefined, { maximumFractionDigits: 1 })} days`);
 
 export default async function CashCycleTab() {
-  const denied = (await guardView("dashboard")) ?? (await guardView("chart_of_accounts"));
+  const denied = await guardView("dashboard:cash_cycle");
   if (denied) return denied;
   const session = await requireTenantSession();
   const user = await requireUserSession();

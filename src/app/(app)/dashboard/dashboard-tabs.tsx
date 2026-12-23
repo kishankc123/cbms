@@ -4,19 +4,11 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 
 // The dashboard's tabs. Each is its own page, so only the one that is open loads its figures. The chosen period travels with you
-// from tab to tab (the from and to dates in the address).
-const TABS = [
-  { href: "/dashboard", label: "Overview" },
-  { href: "/dashboard/cash-flow", label: "Cash flow" },
-  { href: "/dashboard/upcoming", label: "Upcoming" },
-  { href: "/dashboard/forecast", label: "Forecast" },
-  { href: "/dashboard/planning", label: "Planning" },
-  { href: "/dashboard/cash-cycle", label: "Cash cycle" },
-] as const;
+// from tab to tab (the from and to dates in the address). `tabs` are the ones this person's role includes.
 const COMPLIANCE_TAB = { href: "/dashboard/compliance", label: "Compliance" } as const;
 
 /** `compliance` is null for someone who may not see compliance (no tab), else the number of overdue items (shown on the tab when above zero). */
-export function DashboardTabs({ compliance = null, only }: { compliance?: { overdue: number } | null; /** Compliance is also opened from its own menu, by people without the Dashboard: they get just that tab. */ only?: "compliance" }) {
+export function DashboardTabs({ tabs, compliance = null }: { tabs: { href: string; label: string }[]; compliance?: { overdue: number } | null }) {
   const pathname = usePathname();
   const params = useSearchParams();
   const period = new URLSearchParams();
@@ -28,7 +20,7 @@ export function DashboardTabs({ compliance = null, only }: { compliance?: { over
 
   return (
     <nav className="flex min-w-0 gap-1 overflow-x-auto">
-      {[...(only ? [] : TABS), ...(compliance ? [COMPLIANCE_TAB] : [])].map((t) => {
+      {[...tabs, ...(compliance ? [COMPLIANCE_TAB] : [])].map((t) => {
         const active = pathname === t.href;
         return (
           <Link

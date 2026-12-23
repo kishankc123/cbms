@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AccessLink } from "@/components/access";
 import { guardView } from "@/components/page-guard";
 import { requireTenantSession, requireUserSession, can } from "@/lib/session";
 import { todayIso, formatDate } from "@/lib/calendar";
@@ -14,7 +15,7 @@ import { LazyBalanceChart } from "../balance-chart-lazy";
 import { PlanningSettingsForm } from "./settings-form";
 
 export default async function ForecastTab({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const denied = (await guardView("dashboard")) ?? (await guardView("chart_of_accounts"));
+  const denied = await guardView("dashboard:forecast");
   if (denied) return denied;
   const session = await requireTenantSession();
   const user = await requireUserSession();
@@ -82,9 +83,9 @@ export default async function ForecastTab({ searchParams }: { searchParams: Prom
             </li>
           ))}
           <li className="text-xs text-ink-2">
-            <Link href="/payments/cheques" className="text-accent-text hover:underline">
+            <AccessLink hideIfBlocked href="/payments/cheques" className="text-accent-text hover:underline">
               Open Issued Cheques →
-            </Link>
+            </AccessLink>
           </li>
         </ul>
       )}
@@ -151,12 +152,14 @@ export default async function ForecastTab({ searchParams }: { searchParams: Prom
           </DataTable>
           {a.unpricedTaxes > 0 && (
             <p className="mt-1.5 text-xs text-ink-2">
-              {a.unpricedTaxes} tax {a.unpricedTaxes === 1 ? "deadline has" : "deadlines have"} no amount yet and {a.unpricedTaxes === 1 ? "is" : "are"} not counted. <Link href="/dashboard/compliance" className="text-accent-text hover:underline">Open Compliance →</Link>
+              {a.unpricedTaxes} tax {a.unpricedTaxes === 1 ? "deadline has" : "deadlines have"} no amount yet and {a.unpricedTaxes === 1 ? "is" : "are"} not counted. <AccessLink hideIfBlocked href="/dashboard/compliance" className="text-accent-text hover:underline">Open Compliance →</AccessLink>
             </p>
           )}
-          <p className="mt-1.5 text-xs text-ink-2">
-            Who owes and is owed is on the <Link href="/dashboard/upcoming" className="text-accent-text hover:underline">Upcoming</Link> tab.
-          </p>
+          {can(session, "dashboard:upcoming", "view") && (
+            <p className="mt-1.5 text-xs text-ink-2">
+              Who owes and is owed is on the <Link href="/dashboard/upcoming" className="text-accent-text hover:underline">Upcoming</Link> tab.
+            </p>
+          )}
         </section>
 
         <section>
