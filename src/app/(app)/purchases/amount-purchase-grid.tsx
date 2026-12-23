@@ -22,7 +22,7 @@ type Vendor = { id: string; name: string };
 type CashBankGroup = { id: string; code: string; name: string; children: { id: string; code: string; name: string }[] };
 type PaymentLine = { accountId: string; amount: number; modeId?: string | null };
 
-type Row = { billDate: string; vendorId: string; billNumber: string; billType: CashBillType; categoryId: string; description: string; /** The part VAT is charged on: used on a VAT bill only. */ amount: string; /** On a VAT bill the part with no VAT; on any other bill, the whole amount. */ nonTaxable: string; payments: PaymentLine[] };
+type Row = { billDate: string; vendorId: string; billNumber: string; billType: CashBillType; categoryId: string; /** The part VAT is charged on: used on a VAT bill only. */ amount: string; /** On a VAT bill the part with no VAT; on any other bill, the whole amount. */ nonTaxable: string; payments: PaymentLine[] };
 
 const BILL_TYPES: { value: CashBillType; label: string }[] = [
   { value: "no_bill", label: "No bill" },
@@ -34,10 +34,13 @@ const BILL_TYPES: { value: CashBillType; label: string }[] = [
 
 const MIN_ROWS = 7;
 const money = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const cell = "px-1.5 py-1 align-top";
+const cell = "px-1.5 py-1 align-middle";
+// A heading over a box starts (or ends) where the text inside the box does: the cell's padding plus the box's own.
+const boxed = "px-[15px] py-1.5 font-medium";
+const plain = "px-1.5 py-1.5 font-medium";
 const small = "!px-2 !py-1 text-[13px]";
 
-const touched = (r: Row) => Boolean(parseFloat(r.amount) > 0 || parseFloat(r.nonTaxable) > 0 || r.vendorId || r.billNumber.trim() || r.description.trim() || r.payments.length > 0);
+const touched = (r: Row) => Boolean(parseFloat(r.amount) > 0 || parseFloat(r.nonTaxable) > 0 || r.vendorId || r.billNumber.trim() || r.payments.length > 0);
 
 // Many stockable purchase bills at once, one per row, by their amount. With Track COGS on their items are added later. With it off there is nothing to
 // add: each bill is booked to the purchase group picked for it. Everything else (VAT, the supplier's balance, payments) is as on any bill.
@@ -48,7 +51,7 @@ export function AmountPurchaseGrid({ vendors: vendorsProp, groups, lastGroups = 
   const [vendors, addVendor] = useWithAdded(vendorsProp);
   const showGroups = !pending && hasGroups(groups.choices);
   const groupOf = (r: Row) => r.categoryId || startingGroup(groups.choices, lastGroups[r.vendorId]);
-  const blank = (): Row => ({ billDate: todayIso(), vendorId: "", billNumber: "", billType: "no_bill", categoryId: "", description: "", amount: "", nonTaxable: "", payments: [] });
+  const blank = (): Row => ({ billDate: todayIso(), vendorId: "", billNumber: "", billType: "no_bill", categoryId: "", amount: "", nonTaxable: "", payments: [] });
   const [rows, setRows] = useState<Row[]>(() => Array.from({ length: MIN_ROWS }, blank));
   const [paying, setPaying] = useState<number | null>(null);
   const confirmYear = useConfirmYear();
@@ -94,7 +97,7 @@ export function AmountPurchaseGrid({ vendors: vendorsProp, groups, lastGroups = 
     if (!(await confirmYear(filled.map(({ r }) => r.billDate)))) return;
     setSaving(true);
     try {
-      const payload: AmountPurchaseRow[] = filled.map(({ r }) => ({ billDate: r.billDate, vendorId: r.vendorId, billNumber: r.billNumber.trim(), billType: r.billType, categoryId: pending ? "" : groupOf(r), description: r.description.trim(), amount: r.billType === "vat" ? parseFloat(r.amount) || 0 : parseFloat(r.nonTaxable) || 0, nonTaxable: r.billType === "vat" ? parseFloat(r.nonTaxable) || 0 : 0, discount: 0, payments: r.payments }));
+      const payload: AmountPurchaseRow[] = filled.map(({ r }) => ({ billDate: r.billDate, vendorId: r.vendorId, billNumber: r.billNumber.trim(), billType: r.billType, categoryId: pending ? "" : groupOf(r), description: "", amount: r.billType === "vat" ? parseFloat(r.amount) || 0 : parseFloat(r.nonTaxable) || 0, nonTaxable: r.billType === "vat" ? parseFloat(r.nonTaxable) || 0 : 0, discount: 0, payments: r.payments }));
       const result = pending ? await recordPendingPurchases({ rows: payload }) : await recordAmountPurchases({ rows: payload });
       if (result.ok) {
         toast.success(`${result.saved} purchase${result.saved === 1 ? "" : "s"} recorded`);
@@ -126,22 +129,21 @@ export function AmountPurchaseGrid({ vendors: vendorsProp, groups, lastGroups = 
           : `Enter each purchase bill by its amount. There are no items to pick (on a VAT bill, enter any part with no VAT as the non-taxable amount): the amount goes to ${showGroups ? "the group you choose" : "Purchases"}, VAT is added for a VAT bill, and anything unpaid is owed to the supplier.`}
       </p>
       <div className="overflow-x-auto rounded-lg border border-line bg-surface">
-        <table className="w-full min-w-[1230px] border-collapse text-[13px]">
+        <table className="w-full table-fixed border-collapse text-[13px]">
           <thead className="text-left text-xs text-ink-2 [&_th]:whitespace-nowrap [&_th]:border-b [&_th]:border-line [&_th]:bg-app">
             <tr>
-              <th className="px-1.5 py-1.5 font-medium">#</th>
-              <th className="px-1.5 py-1.5 font-medium">Date</th>
-              <th className="px-1.5 py-1.5 font-medium">Supplier</th>
-              <th className="px-1.5 py-1.5 font-medium">Bill no.</th>
-              <th className="px-1.5 py-1.5 font-medium">Bill type</th>
-              {showGroups && <th className="px-1.5 py-1.5 font-medium">Group</th>}
-              <th className="px-1.5 py-1.5 font-medium">Note</th>
-              <th className="px-1.5 py-1.5 text-right font-medium">Taxable amount</th>
-              <th className="px-1.5 py-1.5 text-right font-medium" title="On a VAT bill, the part with no VAT (saved as exempt). On any other bill, the whole amount.">Non-taxable amount</th>
-              <th className="px-1.5 py-1.5 text-right font-medium">VAT</th>
-              <th className="px-1.5 py-1.5 text-right font-medium">Total</th>
-              <th className="px-1.5 py-1.5 font-medium">Payment</th>
-              <th />
+              <th className={`${plain} w-9`}>#</th>
+              <th className={`${boxed} w-[128px]`}>Date</th>
+              <th className={`${boxed} w-[180px]`}>Supplier</th>
+              <th className={`${boxed} w-[108px]`}>Bill no.</th>
+              <th className={`${boxed} w-[108px]`}>Bill type</th>
+              {showGroups && <th className={`${boxed} w-[160px]`}>Group</th>}
+              <th className={`${boxed} w-[128px] text-right`}>Taxable amount</th>
+              <th className={`${boxed} w-[148px] text-right`} title="On a VAT bill, the part with no VAT (saved as exempt). On any other bill, the whole amount.">Non-taxable amount</th>
+              <th className={`${plain} w-[92px] text-right`}>VAT</th>
+              <th className={`${plain} w-[104px] text-right`}>Total</th>
+              <th className={`${boxed} w-[132px]`}>Payment</th>
+              <th className="w-12" />
             </tr>
           </thead>
           <tbody>
@@ -150,18 +152,18 @@ export function AmountPurchaseGrid({ vendors: vendorsProp, groups, lastGroups = 
               const unpaid = f.total - f.paid;
               return (
                 <tr key={i} className="border-b border-line">
-                  <td className={`${cell} pt-2 text-ink-3`}>{i + 1}</td>
+                  <td className={`${cell} text-ink-3`}>{i + 1}</td>
                   <td className={cell}>
-                    <DatePicker value={r.billDate} onChange={(v) => set(i, { billDate: v })} max={todayIso()} className={`${controlClass} ${small} w-36`} />
+                    <DatePicker value={r.billDate} onChange={(v) => set(i, { billDate: v })} max={todayIso()} className={`${controlClass} ${small} w-full`} />
                   </td>
-                  <td className={`${cell} w-48`}>
+                  <td className={cell}>
                     <SupplierSelect value={r.vendorId} options={vendors} onChange={(v) => set(i, { vendorId: v })} onAdded={addVendor} className={`${controlClass} ${small}`} />
                   </td>
                   <td className={cell}>
-                    <Input value={r.billNumber} onChange={(e) => set(i, { billNumber: e.target.value })} placeholder="auto" className={`${small} w-28`} />
+                    <Input value={r.billNumber} onChange={(e) => set(i, { billNumber: e.target.value })} placeholder="auto" className={`${small} w-full`} />
                   </td>
                   <td className={cell}>
-                    <Select value={r.billType} onChange={(e) => changeType(i, e.target.value as CashBillType)} className={`${small} w-28`}>
+                    <Select value={r.billType} onChange={(e) => changeType(i, e.target.value as CashBillType)} className={`${small} w-full`}>
                       {BILL_TYPES.map((b) => (
                         <option key={b.value} value={b.value}>
                           {b.label}
@@ -171,24 +173,21 @@ export function AmountPurchaseGrid({ vendors: vendorsProp, groups, lastGroups = 
                   </td>
                   {showGroups && (
                     <td className={cell}>
-                      <PurchaseGroupSelect value={groupOf(r)} groups={groups} onChange={(v) => set(i, { categoryId: v })} aria-label={`Row ${i + 1} group`} data-field={`group-${i}`} className={`${controlClass} ${small} w-40`} />
+                      <PurchaseGroupSelect value={groupOf(r)} groups={groups} onChange={(v) => set(i, { categoryId: v })} aria-label={`Row ${i + 1} group`} data-field={`group-${i}`} className={`${controlClass} ${small} w-full`} />
                     </td>
                   )}
                   <td className={cell}>
-                    <Input value={r.description} onChange={(e) => set(i, { description: e.target.value })} placeholder="optional" className={`${small} w-40`} />
-                  </td>
-                  <td className={cell}>
                     {r.billType === "vat" ? (
-                      <AmountInput type="number" step="0.01" min="0" aria-label={`Row ${i + 1} taxable amount`} value={r.amount} onChange={(e) => set(i, { amount: e.target.value })} className={`${small} w-28 text-right`} />
+                      <AmountInput type="number" step="0.01" min="0" aria-label={`Row ${i + 1} taxable amount`} value={r.amount} onChange={(e) => set(i, { amount: e.target.value })} className={`${small} w-full text-right`} />
                     ) : (
-                      <p className="w-28 pt-1 text-right text-xs text-ink-3">not used</p>
+                      <p className="pr-[9px] text-right text-xs text-ink-3">not used</p>
                     )}
                   </td>
                   <td className={cell}>
-                    <AmountInput type="number" step="0.01" min="0" aria-label={`Row ${i + 1} ${r.billType === "vat" ? "non-taxable amount" : "amount"}`} value={r.nonTaxable} onChange={(e) => set(i, { nonTaxable: e.target.value })} className={`${small} w-28 text-right`} />
+                    <AmountInput type="number" step="0.01" min="0" aria-label={`Row ${i + 1} ${r.billType === "vat" ? "non-taxable amount" : "amount"}`} value={r.nonTaxable} onChange={(e) => set(i, { nonTaxable: e.target.value })} className={`${small} w-full text-right`} />
                   </td>
-                  <td className={`${cell} pt-2 text-right tabular-nums text-ink-2`}>{f.vat > 0 ? money(f.vat) : "—"}</td>
-                  <td className={`${cell} pt-2 text-right tabular-nums`}>{f.total > 0 ? money(f.total) : "—"}</td>
+                  <td className={`${cell} text-right tabular-nums text-ink-2`}>{f.vat > 0 ? money(f.vat) : "—"}</td>
+                  <td className={`${cell} text-right tabular-nums`}>{f.total > 0 ? money(f.total) : "—"}</td>
                   <td className={cell}>
                     <button type="button" disabled={!(f.total > 0)} onClick={() => setPaying(i)} className="whitespace-nowrap rounded-md border border-line-strong px-2 py-1 text-xs text-ink hover:bg-hover disabled:opacity-40">
                       {f.paid <= 0 ? "Record pay" : unpaid > 0.004 ? `Paid ${money(f.paid)}` : "Paid in full"}
