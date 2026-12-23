@@ -47,7 +47,7 @@ export function Td({ numeric, align, className = "", ...rest }: React.ComponentP
 
 /** Row actions (a contextual menu or buttons): quiet until the row is hovered or focused. */
 export function RowActions({ children }: { children: React.ReactNode }) {
-  return <div className="flex items-center justify-end gap-1 opacity-50 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">{children}</div>;
+  return <div className="flex items-center justify-end gap-1 opacity-50 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 has-[.fixed]:opacity-100">{children}</div>;
 }
 
 /**

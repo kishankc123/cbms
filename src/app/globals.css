@@ -289,3 +289,12 @@ h3 {
     overflow-x: auto;
   }
 }
+
+/* A pop-up opened from a table row sits inside that cell, so it would take on the cell's alignment (right, centred, no wrapping).
+   Every pop-up starts afresh here; its own classes still win. */
+@layer base {
+  .fixed.inset-0 {
+    text-align: left;
+    white-space: normal;
+  }
+}
