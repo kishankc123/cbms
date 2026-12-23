@@ -2,9 +2,12 @@
 
 import { SearchSelect } from "@/components/ui/search-select";
 import { useConfirmYear } from "@/components/fiscal-years-provider";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { createManualJournalEntry } from "./actions";
+import { createManualJournalEntry, reconciledAccountsAction, updateManualJournalEntry } from "./actions";
+import type { JournalRow } from "@/lib/ledger/journal-list";
+import { useToast } from "@/components/ui/toast";
+import { Button } from "@/components/ui/button";
 import { checkProjectBudget } from "@/app/(app)/projects/actions";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useProblem, type FieldRules } from "@/components/problem-dialog";
@@ -26,16 +29,31 @@ const SERVER_RULES: FieldRules = [
   [/debit|credit|balance|amount/i, '[data-field="debit0"]'],
 ];
 
-export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts: Account[]; nextVoucher: string; /** Called once the "recorded" message is closed. */ onPosted?: (entry: { id: string; date: string }) => void }) {
+export function JournalEntryForm({ accounts, nextVoucher, editing, onCancel, onPosted }: { accounts: Account[]; nextVoucher: string; /** The entry being changed; left out, a new one is made. */ editing?: JournalRow; onCancel?: () => void; /** Called once the "recorded" message is closed. */ onPosted?: (entry: { id: string; date: string }) => void }) {
   const router = useRouter();
-  const [entryDate, setEntryDate] = useState(todayIso());
-  const [description, setDescription] = useState("");
-  const [rows, setRows] = useState([{ ...EMPTY_ROW }, { ...EMPTY_ROW }]);
+  const [entryDate, setEntryDate] = useState(editing?.date ?? todayIso());
+  const [description, setDescription] = useState(editing?.narration ?? "");
+  const [rows, setRows] = useState(() => editing?.lines.map((l) => ({ accountId: l.accountId, debitAmount: l.debit ? String(l.debit) : "", creditAmount: l.credit ? String(l.credit) : "", projectId: l.projectId ?? "" })) ?? [{ ...EMPTY_ROW }, { ...EMPTY_ROW }]);
+  const toast = useToast();
+  // On a reconciled entry the reconciled account's lines and the date are fixed; the rest can change.
+  const [fixed, setFixed] = useState<string[]>([]);
+  const editingId = editing?.id;
+  useEffect(() => {
+    if (!editingId) return;
+    let live = true;
+    // If this can't be read, nothing is locked here; saving still checks it.
+    reconciledAccountsAction(editingId).then((ids) => live && setFixed(ids), () => {});
+    return () => {
+      live = false;
+    };
+  }, [editingId]);
+  const isFixed = (i: number) => fixed.includes(editing?.lines[i]?.accountId ?? "");
+  const fixedNames = accounts.filter((a) => fixed.includes(a.id)).map((a) => a.name).join(" and ");
   const confirmYear = useConfirmYear();
   const [busy, setBusy] = useState(false);
   const ask = useConfirm();
   // The Project column appears only when the organization uses projects. A line can carry one only if it is an income or expense line.
-  const projectChoices = useProjectChoices();
+  const projectChoices = useProjectChoices(editing?.lines.flatMap((l) => l.projectId ?? []));
   const showProjects = Boolean(projectChoices && projectChoices.length > 0);
   const takesProject = (accountId: string) => ["income", "expense"].includes(accounts.find((a) => a.id === accountId)?.category ?? "");
   // Problems are shown in a dialog that says why; closing it puts the cursor in the field that needs attention.
@@ -57,20 +75,35 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
 
   async function post() {
     // A cost that would take a project past its budget is asked about first (it never blocks).
-    const costs = showProjects
+    const typed = showProjects
       ? rows.flatMap((r) => (r.projectId && accounts.find((a) => a.id === r.accountId)?.category === "expense" ? [{ projectId: r.projectId, accountId: r.accountId, amount: Math.round(((parseFloat(r.debitAmount) || 0) - (parseFloat(r.creditAmount) || 0)) * 100) / 100 }] : []))
       : [];
+    // What an edited entry already put on a project is not counted again.
+    const already = typed.length > 0 ? (editing?.lines ?? []).flatMap((l) => (l.projectId ? [{ projectId: l.projectId, accountId: l.accountId, amount: l.credit - l.debit }] : [])) : [];
+    const net = new Map<string, (typeof typed)[number]>();
+    for (const c of [...typed, ...already]) {
+      const key = `${c.projectId}|${c.accountId}`;
+      net.set(key, { ...c, amount: Math.round(((net.get(key)?.amount ?? 0) + c.amount) * 100) / 100 });
+    }
+    const costs = editing ? [...net.values()].filter((c) => c.amount > 0) : typed;
     const warnings = costs.length > 0 ? await checkProjectBudget({ items: costs }).catch(() => []) : [];
-    if (warnings.length > 0 && !(await ask(`${warnings.join(" ")} Post anyway?`, { confirmLabel: "Post anyway" }))) return;
-    if (!(await confirmYear(entryDate))) return;
+    if (warnings.length > 0 && !(await ask(`${warnings.join(" ")} ${editing ? "Save" : "Post"} anyway?`, { confirmLabel: editing ? "Save anyway" : "Post anyway" }))) return;
+    if (entryDate !== editing?.date && !(await confirmYear(entryDate))) return;
     setBusy(true);
     try {
-      const result = await createManualJournalEntry({
+      const input = {
         entryDate,
         description,
-        lines: rows.map((r) => ({ accountId: r.accountId, debitAmount: parseFloat(r.debitAmount) || 0, creditAmount: parseFloat(r.creditAmount) || 0, projectId: showProjects && takesProject(r.accountId) ? r.projectId || null : null })),
-      });
+        lines: rows.map((r) => ({ accountId: r.accountId, debitAmount: parseFloat(r.debitAmount) || 0, creditAmount: parseFloat(r.creditAmount) || 0, projectId: (showProjects || editing) && takesProject(r.accountId) ? r.projectId || null : null })),
+      };
+      const result = editing ? await updateManualJournalEntry(editing.id, input) : await createManualJournalEntry(input);
       if (!result.ok) return report(result.error, SERVER_RULES.find(([re]) => re.test(result.error))?.[1] ?? '[data-field="description"]');
+      if (editing) {
+        toast.success(`Voucher ${result.voucherNumber} updated.`);
+        onPosted?.({ id: result.entryId, date: result.entryDate });
+        router.refresh();
+        return;
+      }
       setRecorded({ voucher: result.voucherNumber, id: result.entryId, date: result.entryDate });
       // Ready for the next entry.
       setDescription("");
@@ -88,17 +121,23 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
       <div className="flex flex-wrap gap-3">
         <div>
           <label className="block text-xs text-gray-500 mb-1">Voucher no.</label>
-          <input readOnly value={nextVoucher} title="Generated automatically when the entry is posted" className="w-32 rounded border border-gray-200 bg-gray-50 px-2 py-1.5 text-sm text-gray-600" />
+          <input readOnly value={editing?.voucher ?? nextVoucher} title={editing ? "An entry keeps its voucher number when it is edited" : "Generated automatically when the entry is posted"} className="w-32 rounded border border-gray-200 bg-gray-50 px-2 py-1.5 text-sm text-gray-600" />
         </div>
         <div>
           <label className="block text-xs text-gray-500 mb-1">Entry date</label>
-          <DatePicker id="je-date" value={entryDate} onChange={setEntryDate} required className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3" />
+          <DatePicker id="je-date" disabled={fixed.length > 0} value={entryDate} onChange={setEntryDate} required className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3" />
         </div>
         <div className="flex-1 min-w-[200px]">
           <label className="block text-xs text-gray-500 mb-1">Description</label>
           <input data-field="description" value={description} onChange={(e) => setDescription(e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full" />
         </div>
       </div>
+
+      {fixed.length > 0 && (
+        <p className="rounded-md border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-[13px] text-[var(--warning-text)]">
+          {fixedNames} {fixed.length > 1 ? "have" : "has"} been reconciled, so {fixed.length > 1 ? "their lines" : "that line"} and the date can&apos;t change. You can change the other accounts and the description.
+        </p>
+      )}
 
       <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -117,6 +156,7 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
                 <SearchSelect
                   aria-label={`Line ${i + 1} account`}
                   data-field={`acct${i}`}
+                  disabled={isFixed(i)}
                   value={row.accountId}
                   options={accounts}
                   placeholder="Type a name or code"
@@ -129,10 +169,10 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
                 />
               </td>
               <td className="py-1 pr-2">
-                <AmountInput bare aria-label={`Line ${i + 1} debit`} data-field={`debit${i}`} type="number" step="0.01" min="0" value={row.debitAmount} onChange={(e) => updateRow(i, "debitAmount", e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full min-w-24" />
+                <AmountInput bare aria-label={`Line ${i + 1} debit`} data-field={`debit${i}`} disabled={isFixed(i)} type="number" step="0.01" min="0" value={row.debitAmount} onChange={(e) => updateRow(i, "debitAmount", e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full min-w-24" />
               </td>
               <td className="py-1 pr-2">
-                <AmountInput bare aria-label={`Line ${i + 1} credit`} type="number" step="0.01" min="0" value={row.creditAmount} onChange={(e) => updateRow(i, "creditAmount", e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full min-w-24" />
+                <AmountInput bare aria-label={`Line ${i + 1} credit`} disabled={isFixed(i)} type="number" step="0.01" min="0" value={row.creditAmount} onChange={(e) => updateRow(i, "creditAmount", e.target.value)} className="rounded-md border border-line-strong bg-surface px-2.5 py-[5px] text-[13px] text-ink placeholder:text-ink-3 transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-surface-2 disabled:text-ink-3 w-full min-w-24" />
               </td>
               {showProjects && (
                 <td className="py-1 pl-2">
@@ -167,9 +207,17 @@ export function JournalEntryForm({ accounts, nextVoucher, onPosted }: { accounts
         </div>
       </div>
 
+      {editing && <p className="text-xs text-ink-2">Changing the date, an account, an amount or a project keeps the earlier version in your books, marked reversed.</p>}
+      <div className="flex items-center gap-2">
       <button type="button" onClick={post} disabled={!balanced || busy} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 py-[5px] text-[13px] font-medium text-[var(--on-accent)] transition-colors hover:bg-accent-hover disabled:pointer-events-none disabled:opacity-50">
-        {busy ? "Posting..." : "Post entry"}
+        {editing ? (busy ? "Saving..." : "Save changes") : busy ? "Posting..." : "Post entry"}
       </button>
+      {editing && (
+        <Button variant="ghost" onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+      )}
+      </div>
 
       {dialog}
 

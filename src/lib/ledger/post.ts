@@ -1,7 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { accounts, journalEntries, journalLines } from "@/db/schema";
+import { accounts, bankReconciliationMatches, bankReconciliationMatchJournalLines, cashReconciliationLines, cashReconciliations, journalEntries, journalLines, unmatchedLedgerClassifications } from "@/db/schema";
 import type { journalSourceTypeEnum } from "@/db/schema/ledger";
 import { assertPeriodOpen } from "@/lib/compliance/period-lock";
 import { assertFiscalYearOpen, resolveFiscalYearId } from "@/lib/fiscal";
@@ -84,6 +84,16 @@ export async function assertAccountsUsable(tenantId: string, accountIds: string[
 }
 
 export async function postJournalEntry(input: PostJournalEntryInput) {
+  const checked = await checkPosting(input);
+  const posted = await db.transaction((tx) => insertPosting(tx, input, checked));
+  refreshViews();
+  return posted;
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Everything that can refuse a posting, and what its rows need that has to be looked up. Changes nothing. */
+async function checkPosting(input: PostJournalEntryInput, /** Accounts whose lines a correction leaves exactly as they were: a reconciliation over them is not disturbed. */ unmoved?: ReadonlySet<string>) {
   await assertPeriodOpen(input.tenantId, input.entryDate);
   await assertFiscalYearOpen(input.tenantId, input.entryDate);
   // Nothing is dated before the books start. (The opening balances are the books' first entries, and an undo is dated by reverseJournalEntry, not here.)
@@ -110,40 +120,130 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
   }
 
   await assertAccountsUsable(input.tenantId, input.lines.map((l) => l.accountId));
-  await assertBankPeriodOpen(input.tenantId, input.entryDate, input.lines.map((l) => l.accountId));
+  await assertBankPeriodOpen(input.tenantId, input.entryDate, input.lines.map((l) => l.accountId).filter((id) => !unmoved?.has(id)));
   if (!input.vatLockBypass) await assertVatOpenForEntry(input.tenantId, input.entryDate, input.sourceType, input.lines.map((l) => l.accountId), "post");
   const modeNames = await modeNamesForLines(input.tenantId, input.lines);
   const projectTags = await tagLines(input.tenantId, input.lines, input.projectId);
   const fiscalYearId = await resolveFiscalYearId(input.tenantId, input.entryDate);
 
+  return { fiscalYearId, modeNames, projectTags };
+}
+
+async function insertPosting(tx: Tx, input: PostJournalEntryInput, { fiscalYearId, modeNames, projectTags }: Awaited<ReturnType<typeof checkPosting>>) {
+  const [entry] = await tx
+    .insert(journalEntries)
+    .values({
+      tenantId: input.tenantId,
+      entryDate: input.entryDate,
+      fiscalYearId,
+      sourceType: input.sourceType,
+      sourceId: input.sourceId,
+      referenceNumber: input.referenceNumber,
+      memo: input.memo,
+      createdBy: input.createdBy,
+    })
+    .returning();
+
+  await tx.insert(journalLines).values(
+    input.lines.map((l, i) => ({
+      journalEntryId: entry.id,
+      accountId: l.accountId,
+      debitAmount: (l.debitAmount ?? 0).toFixed(2),
+      creditAmount: (l.creditAmount ?? 0).toFixed(2),
+      description: l.description,
+      paymentModeId: l.paymentModeId || null,
+      paymentModeName: l.paymentModeId ? modeNames.get(l.paymentModeId) ?? null : null,
+      projectId: projectTags[i],
+    }))
+  );
+
+  return entry;
+}
+
+/** What reconciliations hold of these lines: bank statement matches, cash ticks, and notes on why a line is still unmatched. `held` are the lines reconciled now. */
+async function reconciliationLinks(tenantId: string, lineIds: string[]) {
+  const [matches, ticks, notes] = await Promise.all([
+    db
+      .select({ lineId: bankReconciliationMatchJournalLines.journalLineId, undone: bankReconciliationMatches.unmatchedAt })
+      .from(bankReconciliationMatchJournalLines)
+      .innerJoin(bankReconciliationMatches, eq(bankReconciliationMatches.id, bankReconciliationMatchJournalLines.matchId))
+      .where(and(eq(bankReconciliationMatches.tenantId, tenantId), inArray(bankReconciliationMatchJournalLines.journalLineId, lineIds))),
+    db
+      .select({ lineId: cashReconciliationLines.journalLineId, status: cashReconciliations.status })
+      .from(cashReconciliationLines)
+      .innerJoin(cashReconciliations, eq(cashReconciliations.id, cashReconciliationLines.reconId))
+      .where(and(eq(cashReconciliationLines.tenantId, tenantId), inArray(cashReconciliationLines.journalLineId, lineIds))),
+    db.select({ lineId: unmatchedLedgerClassifications.journalLineId }).from(unmatchedLedgerClassifications).where(and(eq(unmatchedLedgerClassifications.tenantId, tenantId), inArray(unmatchedLedgerClassifications.journalLineId, lineIds))),
+  ]);
+  return {
+    all: new Set([...matches, ...ticks, ...notes].map((r) => r.lineId)),
+    held: new Set([...matches.filter((m) => !m.undone), ...ticks.filter((t) => t.status === "reconciled")].map((r) => r.lineId)),
+  };
+}
+
+/** The accounts of an entry whose lines can't change, nor the entry's date: reconciled on this entry, or closed by a reconciliation over its date. */
+export async function reconciledAccountsOf(tenantId: string, entryId: string): Promise<string[]> {
+  const rows = await db
+    .select({ id: journalLines.id, accountId: journalLines.accountId, date: journalEntries.entryDate })
+    .from(journalLines)
+    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.journalEntryId))
+    .where(and(eq(journalEntries.id, entryId), eq(journalEntries.tenantId, tenantId)));
+  if (rows.length === 0) return [];
+  const ids = [...new Set(rows.map((r) => r.accountId))];
+  const [{ held }, closed] = await Promise.all([
+    reconciliationLinks(tenantId, rows.map((r) => r.id)),
+    Promise.all(ids.map((id) => assertBankPeriodOpen(tenantId, rows[0].date, [id]).then(() => false, () => true))),
+  ]);
+  return ids.filter((id, i) => closed[i] || rows.some((r) => r.accountId === id && held.has(r.id)));
+}
+
+/**
+ * Replaces a posted entry with a corrected one: the old entry is undone on its own date and the new one posted, all or nothing, so a save that is refused
+ * leaves the entry as it was. Refused when the old entry's month or year is closed: a correction never moves an old month's figures to today.
+ *
+ * A reconciled bank or cash line must come back the same (account, amount and date), and then its reconciliation is carried over to the new entry's line; the
+ * entry's other accounts are free to change. The old line and its undo cancel out on the same day, so the reconciled balance does not move.
+ */
+export async function replaceJournalEntry(originalId: string, input: PostJournalEntryInput) {
+  const { tenantId } = input;
+  const [original] = await db.select({ entryDate: journalEntries.entryDate }).from(journalEntries).where(and(eq(journalEntries.id, originalId), eq(journalEntries.tenantId, tenantId))).limit(1);
+  if (!original) throw new Error("Journal entry not found");
+  const before = await db
+    .select({ id: journalLines.id, accountId: journalLines.accountId, name: accounts.name, debitAmount: journalLines.debitAmount, creditAmount: journalLines.creditAmount })
+    .from(journalLines)
+    .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
+    .where(eq(journalLines.journalEntryId, originalId));
+  const amounts = (l: { debitAmount?: string | number; creditAmount?: string | number }) => `${Number(l.debitAmount ?? 0).toFixed(2)}|${Number(l.creditAmount ?? 0).toFixed(2)}`;
+  const linesOn = (lines: ({ accountId: string } & Parameters<typeof amounts>[0])[], accountId: string) => lines.filter((l) => l.accountId === accountId).map(amounts).sort().join();
+  const had = [...new Set(before.map((l) => l.accountId))];
+  const unmoved = new Set(original.entryDate === input.entryDate ? had.filter((id) => linesOn(before, id) === linesOn(input.lines, id)) : []);
+
+  const links = await reconciliationLinks(tenantId, before.map((l) => l.id));
+  const moved = before.find((l) => links.held.has(l.id) && !unmoved.has(l.accountId));
+  if (moved) throw new Error(`${moved.name} has been reconciled on this entry, so its line and the entry's date can't change. The other accounts, the projects and the description still can. To change ${moved.name} too, undo its reconciliation first (Bank Reconciliation).`);
+
+  // Side by side, so a save waits for the slowest check and not for all of them in turn. None of them changes anything.
+  const [checked, undoYearId] = await Promise.all([
+    checkPosting(input, unmoved),
+    resolveFiscalYearId(tenantId, original.entryDate),
+    assertPeriodOpen(tenantId, original.entryDate),
+    assertBankPeriodOpen(tenantId, original.entryDate, had.filter((id) => !unmoved.has(id)), { skipCash: true }),
+    assertVatOpenForEntry(tenantId, original.entryDate, input.sourceType, had, "change"),
+  ]);
+
   const posted = await db.transaction(async (tx) => {
-    const [entry] = await tx
-      .insert(journalEntries)
-      .values({
-        tenantId: input.tenantId,
-        entryDate: input.entryDate,
-        fiscalYearId,
-        sourceType: input.sourceType,
-        sourceId: input.sourceId,
-        referenceNumber: input.referenceNumber,
-        memo: input.memo,
-        createdBy: input.createdBy,
-      })
-      .returning();
-
-    await tx.insert(journalLines).values(
-      input.lines.map((l, i) => ({
-        journalEntryId: entry.id,
-        accountId: l.accountId,
-        debitAmount: (l.debitAmount ?? 0).toFixed(2),
-        creditAmount: (l.creditAmount ?? 0).toFixed(2),
-        description: l.description,
-        paymentModeId: l.paymentModeId || null,
-        paymentModeName: l.paymentModeId ? modeNames.get(l.paymentModeId) ?? null : null,
-        projectId: projectTags[i],
-      }))
-    );
-
+    await insertReversal(tx, { tenantId, journalEntryId: originalId, reversedBy: input.createdBy, reversalDate: original.entryDate, fiscalYearId: undoYearId, memo: `Before editing: ${input.referenceNumber ?? originalId}` });
+    const entry = await insertPosting(tx, input, checked);
+    const carried = before.filter((l) => links.all.has(l.id) && unmoved.has(l.accountId));
+    if (carried.length > 0) {
+      const now = await tx.select({ id: journalLines.id, accountId: journalLines.accountId, debitAmount: journalLines.debitAmount, creditAmount: journalLines.creditAmount }).from(journalLines).where(eq(journalLines.journalEntryId, entry.id));
+      for (const l of carried) {
+        const to = now.splice(now.findIndex((n) => n.accountId === l.accountId && amounts(n) === amounts(l)), 1)[0].id;
+        await tx.update(bankReconciliationMatchJournalLines).set({ journalLineId: to }).where(eq(bankReconciliationMatchJournalLines.journalLineId, l.id));
+        await tx.update(cashReconciliationLines).set({ journalLineId: to }).where(and(eq(cashReconciliationLines.tenantId, tenantId), eq(cashReconciliationLines.journalLineId, l.id)));
+        await tx.update(unmatchedLedgerClassifications).set({ journalLineId: to }).where(and(eq(unmatchedLedgerClassifications.tenantId, tenantId), eq(unmatchedLedgerClassifications.journalLineId, l.id)));
+      }
+    }
     return entry;
   });
   refreshViews();
@@ -193,6 +293,55 @@ export async function assertCanReverse(tenantId: string, journalEntryId: string,
   return { reversalDate };
 }
 
+async function insertReversal(tx: Tx, { tenantId, journalEntryId, reversedBy, reversalDate, fiscalYearId, memo }: { tenantId: string; journalEntryId: string; reversedBy: string; reversalDate: string; fiscalYearId: string | null; memo?: string }) {
+  const [original] = await tx
+    .select()
+    .from(journalEntries)
+    .where(and(eq(journalEntries.id, journalEntryId), eq(journalEntries.tenantId, tenantId)))
+    .limit(1);
+
+  if (!original) throw new Error("Journal entry not found");
+  // Marked first, and only if it isn't yet, so two people doing this at the same moment can't undo it twice.
+  const [marked] = await tx.update(journalEntries).set({ isReversed: true }).where(and(eq(journalEntries.id, original.id), eq(journalEntries.isReversed, false))).returning({ id: journalEntries.id });
+  if (!marked) throw new Error("Journal entry is already reversed");
+
+  const originalLines = await tx
+    .select()
+    .from(journalLines)
+    .where(eq(journalLines.journalEntryId, journalEntryId));
+
+  const [reversal] = await tx
+    .insert(journalEntries)
+    .values({
+      tenantId,
+      entryDate: reversalDate,
+      fiscalYearId,
+      sourceType: original.sourceType,
+      sourceId: original.sourceId,
+      referenceNumber: original.referenceNumber,
+      memo: memo ?? `Reversal of entry ${original.id}`,
+      createdBy: reversedBy,
+      reversalOfId: original.id,
+    })
+    .returning();
+
+  await tx.insert(journalLines).values(
+    originalLines.map((l) => ({
+      journalEntryId: reversal.id,
+      accountId: l.accountId,
+      debitAmount: l.creditAmount,
+      creditAmount: l.debitAmount,
+      description: l.description ? `Reversal: ${l.description}` : "Reversal",
+      paymentModeId: l.paymentModeId,
+      paymentModeName: l.paymentModeName,
+      // The undo carries the project too, so the project's totals net out with the entry.
+      projectId: l.projectId,
+    }))
+  );
+
+  return reversal;
+}
+
 export async function reverseJournalEntry(
   tenantId: string,
   journalEntryId: string,
@@ -206,54 +355,7 @@ export async function reverseJournalEntry(
   const { reversalDate } = await assertCanReverse(tenantId, journalEntryId, opts);
   const fiscalYearId = await resolveFiscalYearId(tenantId, reversalDate);
 
-  const reversed = await db.transaction(async (tx) => {
-    const [original] = await tx
-      .select()
-      .from(journalEntries)
-      .where(and(eq(journalEntries.id, journalEntryId), eq(journalEntries.tenantId, tenantId)))
-      .limit(1);
-
-    if (!original) throw new Error("Journal entry not found");
-    if (original.isReversed) throw new Error("Journal entry is already reversed");
-
-    const originalLines = await tx
-      .select()
-      .from(journalLines)
-      .where(eq(journalLines.journalEntryId, journalEntryId));
-
-    const [reversal] = await tx
-      .insert(journalEntries)
-      .values({
-        tenantId,
-        entryDate: reversalDate,
-        fiscalYearId,
-        sourceType: original.sourceType,
-        sourceId: original.sourceId,
-        referenceNumber: original.referenceNumber,
-        memo: memo ?? `Reversal of entry ${original.id}`,
-        createdBy: reversedBy,
-        reversalOfId: original.id,
-      })
-      .returning();
-
-    await tx.insert(journalLines).values(
-      originalLines.map((l) => ({
-        journalEntryId: reversal.id,
-        accountId: l.accountId,
-        debitAmount: l.creditAmount,
-        creditAmount: l.debitAmount,
-        description: l.description ? `Reversal: ${l.description}` : "Reversal",
-        paymentModeId: l.paymentModeId,
-        paymentModeName: l.paymentModeName,
-        // The undo carries the project too, so the project's totals net out with the entry.
-        projectId: l.projectId,
-      }))
-    );
-
-    await tx.update(journalEntries).set({ isReversed: true }).where(eq(journalEntries.id, original.id));
-
-    return reversal;
-  });
+  const reversed = await db.transaction((tx) => insertReversal(tx, { tenantId, journalEntryId, reversedBy, reversalDate, fiscalYearId, memo }));
   refreshViews();
   return reversed;
 }

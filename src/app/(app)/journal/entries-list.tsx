@@ -31,7 +31,7 @@ const money = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximum
 const time = (iso: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kathmandu", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(iso));
 
 /** The entries list: manual entries of this month (or of the picked fiscal year) to begin with; a row opens to its debit and credit lines. */
-export function EntriesList({ accounts, period, opened, canReverse }: { accounts: Account[]; /** The dates the list opens on, and what its button calls them. */ period: { from: string; to: string; label: string }; /** An entry to show opened (one just posted), with its date. */ opened: { id: string; date: string } | null; canReverse: boolean }) {
+export function EntriesList({ accounts, period, opened, canReverse, onEdit }: { accounts: Account[]; /** The dates the list opens on, and what its button calls them. */ period: { from: string; to: string; label: string }; /** An entry to show opened (one just posted), with its date. */ opened: { id: string; date: string } | null; canReverse: boolean; /** Left out when the person may not edit entries. */ onEdit?: (entry: JournalRow) => void }) {
   const router = useRouter();
   const ask = useConfirm();
   const toast = useToast();
@@ -194,6 +194,7 @@ export function EntriesList({ accounts, period, opened, canReverse }: { accounts
                     <RowMenu
                       items={[
                         { label: isOpen ? "Close" : "View", onClick: () => toggle(r.id) },
+                        { label: "Edit", hidden: !(onEdit && r.own && r.state === "posted"), onClick: () => onEdit?.(r) },
                         { label: "Print", onClick: () => router.push(`/journal/${r.id}?print=1`) },
                         { label: "Reverse", danger: true, hidden: !(canReverse && r.own && r.state === "posted"), onClick: () => void reverse(r) },
                       ]}
@@ -228,6 +229,7 @@ export function EntriesList({ accounts, period, opened, canReverse }: { accounts
                       <p className="mt-1.5 text-xs text-ink-3">
                         {r.enteredBy ? `Entered by ${r.enteredBy} on ` : "Entered on "}
                         <D value={r.enteredAt.slice(0, 10)} />, {time(r.enteredAt)}
+                        {r.edited && ". Edited: the earlier version is under Status, Reversed."}
                       </p>
                     </td>
                   </tr>

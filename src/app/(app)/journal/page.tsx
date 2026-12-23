@@ -49,6 +49,7 @@ export default async function JournalPage() {
         key={period.from}
         period={period}
         canCreate={can(session, "chart_of_accounts", "create")}
+        canEdit={can(session, "chart_of_accounts", "edit")}
         canReverse={can(session, "chart_of_accounts", "void")}
       />
     </div>

@@ -40,3 +40,5 @@ export const SOURCE_LABELS: Record<string, string> = {
 export const sourceLabel = (e: EntryOrigin) => (isOwnEntry(e) ? "Manual" : e.sourceType === "manual" ? "Automatic" : (SOURCE_LABELS[e.sourceType] ?? e.sourceType.replace(/_/g, " ")));
 
 export const REVERSE_REFUSAL = "This entry was made by another record, such as a sale, bill, payment or reconciliation. Void or edit that record instead, so it stays in step with your books.";
+
+export const EDIT_REFUSAL = "This entry was made by another record, such as a sale, bill, payment or reconciliation. Edit that record instead, so it stays in step with your books.";
